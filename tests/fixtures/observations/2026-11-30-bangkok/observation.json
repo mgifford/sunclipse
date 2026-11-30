@@ -1,0 +1,174 @@
+{
+  "schemaVersion": "1.0",
+  "caseId": "2026-11-30-bangkok",
+  "classification": "suspected-false-positive",
+  "supportingDataCompleteness": "incomplete",
+  "recordedAt": "2026-11-30",
+  "recordedBy": "requester (observed output); lead reviewer (transcription)",
+  "reviewedCommit": "93a77d38eb3613f1c18ec0f6590dfb703e1b1b7f",
+  "location": {
+    "label": "Bangkok, Thailand",
+    "timezone": "Asia/Bangkok",
+    "latitude": null,
+    "longitude": null,
+    "accuracyMeters": null,
+    "source": "reported by requester; exact observer coordinates unavailable",
+    "note": "The application reportedly used an IP-derived approximate location. The exact coordinates are not preserved."
+  },
+  "reportedPrediction": {
+    "score": 98,
+    "scoreMax": 100,
+    "category": "Vivid Burn Expected",
+    "sunwardHorizonLowCloudPercent": 6,
+    "recommendedArrivalLocal": "05:31",
+    "estimatedPeakWindowLocal": "06:06-06:16",
+    "astronomicalSunriseLocal": "06:26",
+    "bearingDegrees": 112,
+    "bearingCardinal": "ESE",
+    "terrainAdjustedSunriseLocal": "06:51",
+    "terrainSetting": null,
+    "algorithmVersion": "unknown; no version was recorded by the application",
+    "note": "Values transcribed exactly as supplied. Labels such as 'astronomical sunrise' are the application's wording; the current SunCalc implementation uses the standard apparent horizon at -0.833 degrees, not the astronomical (-18 degree) definition."
+  },
+  "reportedObservation": {
+    "summary": "Extensive visible cloud coverage, diffuse blue illumination, no substantial visible orange, red, pink or gold illumination, and urban buildings obscuring parts of the horizon.",
+    "photographs": {
+      "availableInRepository": false,
+      "authorizationForPublication": "unknown",
+      "count": null,
+      "notableTimestampLocal": "06:05",
+      "reportedContent": [
+        "extensive visible cloud coverage",
+        "diffuse blue illumination",
+        "no substantial visible orange, red, pink or gold illumination",
+        "urban buildings obscuring parts of the horizon"
+      ],
+      "exifStatus": "not applicable; no photographs were imported into the repository",
+      "note": "Photographs were reported to exist but were not present in the repository or accessible workspace. Their inclusion and publication are not authorized here. No filenames, camera metadata or exact capture times beyond the reported 06:05 example are invented."
+    },
+    "independentWeatherReports": {
+      "summary": "Contemporaneous independent weather reports indicated extensive local cloud coverage. Providers disagreed, and some reports were forecasts rather than observations.",
+      "providers": null,
+      "rawDataAvailable": false,
+      "note": "Provider names, timestamps and raw values were not supplied and must not be invented."
+    }
+  },
+  "missingInformation": [
+    "exact observer coordinates",
+    "exact capture timestamps for all photographs",
+    "camera bearing and field of view",
+    "camera exposure and white balance",
+    "cloud altitude and layer distribution",
+    "cloud optical thickness",
+    "original Open-Meteo forecast, air-quality and corridor responses",
+    "the selected Open-Meteo model and model run time",
+    "the terrain slider setting used for the reported 05:31 and 06:51 times",
+    "provider names and raw values for the independent weather reports",
+    "photograph publication authorization"
+  ],
+  "consistencyChecks": [
+    {
+      "check": "arrival-to-sunrise interval",
+      "reported": "05:31 arrival to 06:26 sunrise = 55 minutes",
+      "currentHeadFlatHorizon": "arrival is 45 minutes before the event",
+      "interpretation": "05:31 is 55 minutes before the event; the current flat-horizon offset is 45 minutes, so a terrain offset of 10 would reproduce it. The setting was not recorded."
+    },
+    {
+      "check": "terrain-adjusted sunrise interval",
+      "reported": "06:26 sunrise to 06:51 terrain-adjusted sunrise = 25 minutes",
+      "currentHead": "Local Rise is 15 + terrainOffset minutes after the event",
+      "interpretation": "06:51 is 25 minutes after 06:26. The current Local Rise is 15 + terrainOffset, so a terrain offset of 10 would reproduce this. The setting was not recorded; both 05:31 and 06:51 are consistent with offset 10, but do not treat that inference as confirmed metadata."
+    },
+    {
+      "check": "score context",
+      "reported": "98/100 with 6% sunward horizon low cloud",
+      "currentHeadFormula": "A clear horizon, favourable high/mid cloud, dry air and moderate aerosol can produce a very high additive score even when observer visibility is not modelled.",
+      "interpretation": "The score is consistent with the current additive model; it does not establish that the sky was vivid."
+    }
+  ],
+  "reproductionAttempts": [
+    {
+      "attemptedAtLocal": "2026-11-30T06:27:00+07:00",
+      "application": "published page, byte-identical to reviewed commit",
+      "mode": "sunset (auto-selected after sunrise)",
+      "score": 96,
+      "category": "Vivid Burn Expected",
+      "sunwardHorizonLowCloudPercent": 9,
+      "comparableToReportedObservation": false,
+      "note": "This was a different time, mode and forecast. It is recorded to show score volatility and to prevent treating the reported 98 as reproducible; it is not a refutation or confirmation of the observation."
+    }
+  ],
+  "generalizableWeaknessesSuggested": [
+    "A clear distant horizon and favourable mid/high cloud can dominate the additive score without a sufficiently strong observer-obstruction penalty.",
+    "Cloud coverage alone does not distinguish a thin illuminated high layer from a thick, optically dense overcast.",
+    "Urban horizon obstruction is represented only by a coarse fixed-minute terrain offset.",
+    "The app reports a categorical 'Vivid Burn Expected' without a validated confidence or calibration record.",
+    "The absence of raw forecast inputs and algorithm version makes the case impossible to reconstruct exactly."
+  ],
+  "notToBeUsedFor": [
+    "hard-coding a Bangkok-specific penalty",
+    "claiming the synthetic weather fixtures reproduce the original forecast",
+    "claiming the observation proves the model is wrong for all locations",
+    "estimating cloud altitude or camera bearing from the photographs"
+  ],
+  "provenance": {
+    "userSuppliedObservation": true,
+    "photographsImported": false,
+    "syntheticData": false,
+    "notes": "Observation record only. Synthetic regression fixtures derived from these failure modes belong in tests/fixtures/weather/ and must be labelled as synthetic."
+  },
+  "postHocForecastContext": {
+    "retrievedAtLocal": "2026-11-30T06:40:00+07:00",
+    "source": "Open-Meteo forecast API, same day, after the observation; not the original response used by the application",
+    "locationUsed": {
+      "latitude": 13.7563,
+      "longitude": 100.5018,
+      "note": "approximate Bangkok coordinates used for this post-hoc check, not the observer coordinates"
+    },
+    "hourlyContextLocal": [
+      {
+        "time": "05:00",
+        "cloud_cover": 100,
+        "cloud_cover_low": 9,
+        "cloud_cover_mid": 100,
+        "cloud_cover_high": 99,
+        "relative_humidity_2m": 73,
+        "visibility_m": 19700,
+        "precipitation_mm": 0.0,
+        "weather_code": 3,
+        "aerosol_optical_depth": 0.21
+      },
+      {
+        "time": "06:00",
+        "cloud_cover": 100,
+        "cloud_cover_low": 1,
+        "cloud_cover_mid": 34,
+        "cloud_cover_high": 100,
+        "relative_humidity_2m": 73,
+        "visibility_m": 19700,
+        "precipitation_mm": 0.0,
+        "weather_code": 3,
+        "aerosol_optical_depth": 0.19
+      },
+      {
+        "time": "07:00",
+        "cloud_cover": 100,
+        "cloud_cover_low": 3,
+        "cloud_cover_mid": 26,
+        "cloud_cover_high": 99,
+        "relative_humidity_2m": 73,
+        "visibility_m": 19700,
+        "precipitation_mm": 0.0,
+        "weather_code": 3,
+        "aerosol_optical_depth": 0.17
+      }
+    ],
+    "currentFormulaCheck": {
+      "horizonLowPercentAssumed": 9,
+      "canvasFromMidHighAverage": 67,
+      "computedScoreApprox": 98,
+      "note": "Using the current additive formula with these hourly values and a 9% horizon reproduces approximately 98/100. This is a consistency check, not proof that these were the exact original inputs."
+    },
+    "interpretation": "The same-day forecast context is consistent with a high score driven by near-total high cloud and a clear low-cloud horizon, while total cloud cover was 100%. It supports the suspected false-positive mechanism but cannot classify the case conclusively without the original response and observation metadata."
+  }
+}

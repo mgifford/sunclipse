@@ -4,9 +4,50 @@
 
 → [Live site](https://mgifford.github.io/sunclipse/)
 
-A single, self-contained, accessible web page that rates how vivid the next
-sunrise or sunset is likely to be (0–100) from your location and live cloud
-data — and helps you plan when and where to look.
+A single, self-contained, accessible web page that gives a heuristic 0–100
+quality guide for the next sunrise or sunset from your location and forecast
+cloud data — and helps you plan when and where to look.
+
+## Why visit?
+
+→ **[Open Sunclipse](https://mgifford.github.io/sunclipse/)** — no account, no
+install, no build step.
+
+Weather apps tell you the temperature and a cloud icon. Sunclipse answers the
+question you actually have when the sky starts to turn: **is this one worth
+going outside for, and when and where should I look?**
+
+- **Decide whether to go.** Get a quick quality guide for the next sunsight or
+  sunclipse, based on cloud toward the Sun and overhead.
+- **Leave at the right time.** A viewing timeline gives a recommended arrival,
+  an estimated peak-colour window and a sensible cutoff — so you are not
+  standing in a car park after the colour has gone.
+- **Look the right way.** See the Sun's true compass bearing at the horizon,
+  rather than a generic "look west", and adjust for the trees, hills or buildings
+  blocking your local view.
+- **Plan somewhere else.** Search any town or place, or save named places for a
+  trip, a commute or a favourite photography spot.
+- **Know what else is in the sky.** Moon phase, moonrise and moonset, the
+  twilight windows worth arriving early or staying late for, and how far your
+  horizon is.
+- **Use it your way.** A single page that works on a phone or desktop, with
+  keyboard and screen-reader support, reduced-motion handling, and an optional
+  satellite map that only loads when you ask for it.
+
+It is a guide, not a guarantee: skies change quickly, the forecast is coarse, and
+the score is a heuristic rather than a calibrated probability. It is most useful
+for a fast "should I grab my camera / go for a walk / stay out a little longer?"
+check.
+
+### Desktop and mobile
+
+Location accuracy depends on the device and browser. Phones with GPS can often
+provide a tight fix; desktop browsers usually fall back to Wi-Fi or network
+positioning and may be less precise. Sunclipse starts with an approximate
+IP-based location; choose **Use Precise GPS** to request the browser's location
+(HTTPS and permission required). If the browser cannot provide a reliable
+location, use the place search. Every time on the page is shown in the selected
+location's timezone, not your device's.
 
 ## Why "sunsight" and "sunclipse"?
 
@@ -30,9 +71,10 @@ Read more: [Wikipedia](https://en.wikipedia.org/wiki/Buckminster_Fuller) ·
 - **Sunsight / sunclipse toggle** that defaults to whichever event is *next*
   (pre-dawn → sunsight, daytime → that evening's sunclipse, after dusk →
   tomorrow's sunsight).
-- **Three ways to set location:** approximate by IP, precise GPS (with a
-  network-accuracy fallback), or a place search (Open-Meteo geocoding). Save
-  named places to your browser.
+- **Three ways to set location:** approximate by IP, browser geolocation (GPS on
+  supported devices, often network-assisted on desktops), or a place search
+  (Open-Meteo geocoding). Save named places to your browser. Accuracy depends on
+  the device and the permission you grant.
 - **True sun direction:** shows the compass bearing where the Sun meets the
   horizon (it's only due E/W at the equinoxes) and samples cloud toward it.
 - **Viewing timeline** with a live countdown, and a terrain slider for how much
@@ -58,10 +100,14 @@ At the hour of the next event, five factors are scored and weighted:
 | Atmospheric clarity | 10% | Drier air (<65% RH) and long visibility (>10 km) |
 | Aerosol / smoke | 15% | Thin–moderate aerosol deepens the colour; heavy smoke dulls it |
 
-Any factor with no data drops out and the remaining weights are renormalized.
+Missing optional data may be omitted and the remaining weights renormalized;
+missing cloud data is a known reliability limitation, so treat a score as
+provisional when the inputs are incomplete.
 
-Bands: 90–100 *Vivid Burn Expected* · 70–89 *High Quality* · 45–69 *Moderate* ·
-0–44 *Low / Obscured (Skip)*.
+Bands: 90–100 *High colour potential (provisional)* · 70–89 *Good colour
+potential (provisional)* · 45–69 *Mixed colour potential* · 0–44 *Low / obscured
+(provisional)*. These are planning heuristics, not a calibrated probability; the
+model is being reviewed against observations.
 
 ## Data sources (all free, no API key)
 
@@ -77,38 +123,56 @@ Bands: 90–100 *Vivid Burn Expected* · 70–89 *High Quality* · 45–69 *Mode
 
 ## Accessibility
 
-Built to WCAG 2.2 AA: high-contrast dark theme (≥4.5:1), visible
-`:focus-visible` outlines, 44×44 px touch targets, `rem`-based layout that
-survives 200 % zoom, semantic landmarks and heading order, `aria-live` status
-and prediction regions, and `aria-describedby` on the data cards. Coined words
-are always paired with the familiar ones, and the satellite map is an *optional
+Designed for WCAG 2.2 AA: high-contrast dark theme (≥4.5:1), visible
+`:focus-visible` outlines, 44×44 px page controls, a `rem`-based layout tested at
+200 % zoom, semantic landmarks and heading order, `aria-live` status and
+prediction regions, and `aria-describedby` on the data cards. Coined words are
+always paired with the familiar ones, and the satellite map is an *optional
 visual extra* — the text cloud figures remain the accessible source of truth.
+The optional map uses Leaflet's own controls; its zoom buttons are enlarged to
+44 px. Accessibility is checked
+with automated tools and keyboard review; dynamic states are still being audited,
+and automated checks alone are not a claim of full compliance.
 
 ## Sustainability
 
-No framework, no build step, no tracking, system fonts. The satellite map's
-library and tiles load only on request. (A response-caching pass to cut repeat
-API calls is a planned improvement.)
+No framework, no build step, no analytics or tracking, system fonts. The page
+does contact the data providers listed above (IP location, weather, geocoding,
+and—only when you open it—the map). The satellite map's library and tiles load
+only on request. (A response-caching pass to cut repeat API calls is a planned
+improvement.)
 
 ## Deploy
 
-It's one static file. Upload `index.html` to any web host and open it.
+It is a static site: `index.html` plus the vendored `vendor/suncalc.js`. Upload
+those files to any web host, keeping the `vendor/` directory next to
+`index.html`.
 
-- Serve it over **HTTPS** — the precise-GPS button needs a secure origin.
+- Serve it over **HTTPS** — browser location needs a secure origin.
 - No server-side code, database, build step, or API key. Works at the site root
   or any subfolder.
+- SunCalc is vendored locally, so solar calculations do not depend on a CDN.
 
-To drop the SunCalc CDN dependency, save `suncalc.js` next to `index.html` and
-change the `<script src="…">` tag to `src="suncalc.js"`.
+### Development and tests
+
+```sh
+npm ci
+npm test              # Playwright browser regression tests
+npm run validate:html # HTML validation
+```
+
+The tests mock the weather, geocoding and IP APIs. They do not call live
+services. On a workstation with Google Chrome installed, Playwright uses that
+Chrome channel; CI installs its own Chromium.
 
 ### Optional: CARTO basemap key
 
 The satellite map works with **no key** (keyless Esri imagery). To use CARTO's
-basemap instead, the repo includes a GitHub Actions workflow
-(`.github/workflows/deploy.yml`) that injects a `CARTO_API` repository secret
-into `index.html` at deploy time; without the secret it falls back to Esri. To
-enable it: add the secret under **Settings → Secrets and variables → Actions**,
-set **Settings → Pages → Source** to **GitHub Actions**, and push.
+basemap instead, add a `CARTO_API` repository secret; the GitHub Actions
+workflow injects it at deploy time and falls back to Esri when it is absent.
+Set **Settings → Pages → Source** to **GitHub Actions** so the workflow is the
+live source, and push to `main`. The workflow runs HTML validation and the
+browser regression tests before it publishes, then smoke-tests the deployed URL.
 
 ⚠️ The key is **public** in the served page — a browser map can't hide it.
 Restrict the CARTO key to your site's domain in the CARTO dashboard; the secret
