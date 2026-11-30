@@ -49,10 +49,17 @@ positioning and may be less precise. Sunclipse asks you to choose:
 - **Use approximate location** — an IP-derived city, clearly labelled.
 - **Search** — any town or place, with saved places for later.
 
-The location summary shows the source, approximate accuracy and location
-timezone. If an automatic approximate location is in a different timezone from
-your device, the app asks you to confirm it. Every time is shown in the
-*selected location's* timezone, not your device's.
+After a device fix, Sunclipse looks up the neighbourhood and city. The summary
+shows the coordinates and puts the accuracy next to a human scale — for example
+"about 35 m (a street or two)" — so the margin of error has something to be
+measured against. A link opens the exact point on OpenStreetMap. The place name
+is only as precise as the fix: a coarse fix names the city, not the
+neighbourhood.
+
+The location summary shows the source, place, accuracy and location timezone.
+If an automatic approximate location is in a different timezone from your
+device, the app asks you to confirm it. Every time is shown in the *selected
+location's* timezone, not your device's.
 
 ## Why "sunsight" and "sunclipse"?
 
@@ -79,8 +86,9 @@ Read more: [Wikipedia](https://en.wikipedia.org/wiki/Buckminster_Fuller) ·
 - **Explicit location choice:** browser geolocation (GPS on supported devices,
   often network-assisted on desktops), approximate IP with consent, or a place
   search (Open-Meteo geocoding). Save named places to your browser. Source,
-  accuracy and timezone are shown; a device/location timezone mismatch is
-  flagged for automatic IP locations.
+  resolved place, accuracy on a human scale, coordinates and timezone are
+  shown; a device/location timezone mismatch is flagged for automatic IP
+  locations.
 - **True sun direction:** shows the compass bearing where the Sun meets the
   horizon (it's only due E/W at the equinoxes) and samples cloud toward it.
 - **Viewing timeline** with a live countdown, a compact **next 72 hours** list of
@@ -129,6 +137,11 @@ model is being reviewed against observations.
   (client-side).
 - **Cloud, humidity, visibility, precipitation, weather code, elevation,
   timezone:** [Open-Meteo](https://open-meteo.com/) forecast + geocoding APIs.
+- **Place names for a device fix:** [BigDataCloud](https://www.bigdatacloud.com/)
+  free client-side reverse geocoding. No key; called only for a browser location
+  fix — never for a searched or IP location — and only with that fix's
+  coordinates. The request also carries your IP address, as any web request
+  does.
 - **Aerosol optical depth:** Open-Meteo Air Quality API.
 - **Satellite cloud overlay (optional map):**
   [RainViewer](https://www.rainviewer.com/) over a

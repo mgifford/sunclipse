@@ -105,6 +105,51 @@ async function mockSearch(page, results) {
   );
 }
 
+// Shape of a real BigDataCloud client reverse-geocode response for Bangkok.
+// "Bangkok" and "Krung Thep Maha Nakhon" are the same area under two names.
+function placeFixture(overrides = {}) {
+  return {
+    latitude: BANGKOK.latitude,
+    longitude: BANGKOK.longitude,
+    lookupSource: "coordinates",
+    locality: "Bowon Niwet",
+    city: "Bangkok",
+    principalSubdivision: "Krung Thep Maha Nakhon",
+    countryName: "Thailand",
+    localityInfo: {
+      administrative: [
+        { name: "Thailand", wikidataId: "Q869" },
+        { name: "Bangkok", wikidataId: "Q1861" },
+        { name: "Krung Thep Maha Nakhon", wikidataId: "Q1861" },
+        { name: "Phra Nakhon", wikidataId: "Q1525441" },
+        { name: "Bowon Niwet", wikidataId: "Q1600000" }
+      ]
+    },
+    ...overrides
+  };
+}
+
+async function mockPlace(page, place) {
+  await page.route("**/reverse-geocode-client**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify(place || placeFixture())
+    })
+  );
+}
+
+async function grantBrowserLocation(page, context, accuracy = 35) {
+  await context.grantPermissions(["geolocation"], { origin: "http://127.0.0.1:4173" });
+  const client = await context.newCDPSession(page);
+  await client.send("Emulation.setGeolocationOverride", {
+    latitude: BANGKOK.latitude,
+    longitude: BANGKOK.longitude,
+    accuracy
+  });
+}
+
 async function load(page, { chooseIp = true } = {}) {
   await page.goto("/");
   if (chooseIp) await page.locator("#ip-btn").click();
@@ -137,20 +182,82 @@ test("does not request IP or geolocation until the user chooses a location", asy
 });
 
 test("uses an already-granted browser location and shows accuracy", async ({ page, context }) => {
-  await context.grantPermissions(["geolocation"], { origin: "http://127.0.0.1:4173" });
-  const client = await context.newCDPSession(page);
-  await client.send("Emulation.setGeolocationOverride", {
-    latitude: 13.7563,
-    longitude: 100.5018,
-    accuracy: 120
-  });
+  await grantBrowserLocation(page, context, 120);
+  await mockPlace(page);
   await mockWeather(page);
 
   await page.goto("/");
   await expect(page.locator("#status-text")).toContainText("Browser location");
   await expect(page.locator("#status-text")).toContainText("120 m");
   await expect(page.locator("#location-detail")).toContainText("Browser location");
+  await expect(page.locator("#location-detail")).toContainText("a city block");
   await expect(page.locator("#timeline-section")).toBeVisible();
+});
+
+test("names the neighbourhood and explains the accuracy for a browser fix", async ({ page, context }) => {
+  await grantBrowserLocation(page, context, 35);
+  await mockPlace(page);
+  await mockWeather(page);
+
+  await page.goto("/");
+  const status = page.locator("#status-text");
+  await expect(status).toContainText("Bowon Niwet");
+  await expect(status).toContainText("Bangkok, Thailand");
+  await expect(status).toContainText("35 m");
+  // The official name of Bangkok is the same area, not a second place.
+  await expect(status).not.toContainText("Krung Thep Maha Nakhon");
+
+  const detail = page.locator("#location-detail");
+  await expect(detail).toContainText("a street or two");
+  await expect(detail).toContainText("13.7563° N, 100.5018° E");
+  await expect(detail).toContainText("Asia/Bangkok");
+
+  const link = detail.getByRole("link", { name: /OpenStreetMap/ });
+  await expect(link).toHaveAttribute("href", /mlat=13\.7563/);
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(detail).toContainText("opens in a new tab");
+
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+});
+
+test("does not claim a neighbourhood when the browser fix is coarse", async ({ page, context }) => {
+  await grantBrowserLocation(page, context, 5000);
+  await mockPlace(page);
+  await mockWeather(page);
+
+  await page.goto("/");
+  const status = page.locator("#status-text");
+  await expect(status).toContainText("Bangkok, Thailand");
+  await expect(status).not.toContainText("Bowon Niwet");
+  await expect(page.locator("#location-detail")).toContainText("a district or town");
+});
+
+test("a failed place lookup still leaves the fix and coordinates usable", async ({ page, context }) => {
+  await grantBrowserLocation(page, context, 35);
+  await page.route("**/reverse-geocode-client**", (route) => route.abort());
+  await mockWeather(page);
+
+  await page.goto("/");
+  await expect(page.locator("#status-text")).toContainText("Browser location");
+  await expect(page.locator("#status-text")).toContainText("35 m");
+  await expect(page.locator("#location-detail")).toContainText("My location");
+  await expect(page.locator("#location-detail")).toContainText("13.7563° N, 100.5018° E");
+  await expect(page.locator("#app-alert")).toBeHidden();
+});
+
+test("place names are only looked up for a browser fix, not an IP location", async ({ page }) => {
+  let placeRequests = 0;
+  await page.route("**/reverse-geocode-client**", (route) => {
+    placeRequests++;
+    return route.abort();
+  });
+  await mockIp(page);
+  await mockWeather(page);
+  await load(page);
+
+  await expect(page.locator("#location-detail")).toContainText("Approximate IP");
+  expect(placeRequests).toBe(0);
 });
 
 test("shows a 72-hour outlook with both event types", async ({ page }) => {

@@ -221,6 +221,7 @@
       margin: 0.75rem 0 0;
       font-size: 0.95rem;
     }
+    .location-detail a { color: var(--focus-ring); }
     #tz-warning { margin-top: 0.75rem; }
 
     button.btn-secondary {
@@ -650,7 +651,7 @@
         </button>
       </nav>
 
-      <p class="location-detail" id="location-detail" hidden aria-live="polite"></p>
+      <p class="location-detail" id="location-detail" hidden></p>
       <div class="alert is-error" id="tz-warning" hidden role="status" aria-live="polite">
         <span id="tz-warning-text"></span>
         <button type="button" class="btn btn-secondary" id="tz-change-btn">Choose another location</button>
@@ -949,7 +950,8 @@
     <div class="wrapper">
       <p>
         Location by <a href="https://ipapi.co/">ipapi.co</a> (approximate) or your
-        device GPS (precise). Weather by
+        device GPS (precise); place names for a device fix by
+        <a href="https://www.bigdatacloud.com/">BigDataCloud</a>. Weather by
         <a href="https://open-meteo.com/">Open-Meteo</a>. Solar times by
         <a href="https://github.com/mourner/suncalc">SunCalc</a>.
         Predictions are a guide, not a guarantee &mdash; skies change fast.
@@ -1080,6 +1082,8 @@
       activeController: null,
       searchRequestId: 0,
       searchController: null,
+      placeRequestId: 0,
+      placeController: null,
       advancing: false,
       dataStatus: "idle"  // idle | loading | ready | insufficient | error
     };
@@ -1199,6 +1203,122 @@
       unknown: "Selected location"
     };
 
+    // A browser fix is only a point and a radius. Reverse geocoding turns it
+    // into what people recognise: a neighbourhood, a city, a country. This
+    // free client-side endpoint needs no key and is meant to be called with
+    // the device's current position.
+    var PLACE_ENDPOINT = "https://api.bigdatacloud.net/data/reverse-geocode-client";
+
+    function cleanName(value) {
+      return typeof value === "string" ? value.trim() : "";
+    }
+
+    // BigDataCloud can repeat the same administrative area under different
+    // names at different levels (Bangkok / Krung Thep Maha Nakhon). Stable IDs
+    // let us drop the duplicate without hard-coding country-specific aliases.
+    function adminIdFor(data, name) {
+      var admin = data && data.localityInfo && data.localityInfo.administrative;
+      if (!name || !Array.isArray(admin)) return null;
+      for (var i = 0; i < admin.length; i++) {
+        if (admin[i] && admin[i].name === name) {
+          return admin[i].wikidataId || admin[i].geonameId || null;
+        }
+      }
+      return null;
+    }
+
+    function samePlace(data, a, b) {
+      if (!a || !b) return false;
+      if (a.toLowerCase() === b.toLowerCase()) return true;
+      var idA = adminIdFor(data, a);
+      var idB = adminIdFor(data, b);
+      return !!(idA && idB && idA === idB);
+    }
+
+    // Metres alone mean little to most people, so pair the number with a
+    // human scale: a street, a block, a neighbourhood.
+    function accuracyScale(metres) {
+      if (typeof metres !== "number" || !isFinite(metres) || metres <= 0) return "";
+      if (metres <= 15) return "a few steps";
+      if (metres <= 50) return "a street or two";
+      if (metres <= 150) return "a city block";
+      if (metres <= 600) return "a few blocks";
+      if (metres <= 2000) return "a neighbourhood";
+      return "a district or town";
+    }
+
+    function formatCoords(lat, lon) {
+      var ns = lat >= 0 ? "N" : "S";
+      var ew = lon >= 0 ? "E" : "W";
+      // Non-breaking space keeps "35.6762° N" together when the line wraps.
+      return Math.abs(lat).toFixed(4) + "°\u00A0" + ns + ", " +
+             Math.abs(lon).toFixed(4) + "°\u00A0" + ew;
+    }
+
+    function osmUrl(lat, lon) {
+      var a = lat.toFixed(5);
+      var b = lon.toFixed(5);
+      return "https://www.openstreetmap.org/?mlat=" + a + "&mlon=" + b +
+             "#map=17/" + a + "/" + b;
+    }
+
+    // A name is only as precise as the fix behind it. Do not claim a
+    // neighbourhood when the browser was only sure to a kilometre.
+    function placeLabel(data, accuracy) {
+      if (!data) return "";
+      var locality = cleanName(data.locality);
+      var city = cleanName(data.city);
+      var region = cleanName(data.principalSubdivision);
+      var country = cleanName(data.countryName);
+
+      if (samePlace(data, locality, city)) locality = "";
+      if (samePlace(data, region, city) || samePlace(data, region, locality)) region = "";
+
+      // Keep the city and country for any fix. A neighbourhood needs a fix
+      // better than about half a kilometre.
+      if (typeof accuracy === "number" && isFinite(accuracy) && accuracy > 500) {
+        locality = "";
+      }
+      return joinPlaceParts([locality, city, region, country]);
+    }
+
+    function browserStatusText(label, accuracy) {
+      var text = "Browser location";
+      if (label) text += " — " + label;
+      if (typeof accuracy === "number" && isFinite(accuracy)) {
+        text += " (±" + Math.round(accuracy) + " m)";
+      }
+      return text;
+    }
+
+    // Ask for a human place name for a browser fix. Failure is non-fatal: the
+    // coordinates and accuracy still describe the fix, so keep the fallback.
+    function loadPlaceName(lat, lon, accuracy) {
+      if (state.placeController) state.placeController.abort();
+      var controller = new AbortController();
+      state.placeController = controller;
+      var requestId = ++state.placeRequestId;
+      var url = PLACE_ENDPOINT +
+        "?latitude=" + encodeURIComponent(lat) +
+        "&longitude=" + encodeURIComponent(lon) +
+        "&localityLanguage=en";
+
+      fetchJson(url, controller.signal)
+        .then(function (data) {
+          if (controller.signal.aborted || requestId !== state.placeRequestId) return;
+          if (state.lat !== lat || state.lon !== lon) return;
+          if (state.locationSource !== "browser") return;
+          var label = placeLabel(data, accuracy);
+          if (!label) return;
+          state.currentLabel = label;
+          updateLocationSummary();
+          setStatus(browserStatusText(label, accuracy), "exact");
+        })
+        .catch(function () {
+          // Keep "My location" and the coordinates; the fix is still useful.
+        });
+    }
+
     function updateLocationSummary() {
       if (state.lat == null || state.lon == null) {
         el.locationDetail.hidden = true;
@@ -1209,13 +1329,31 @@
       var bits = [state.currentLabel || "Selected location"];
       bits.push(SOURCE_LABELS[state.locationSource] || SOURCE_LABELS.unknown);
       if (state.locationAccuracy != null) {
-        bits.push("accuracy about " + Math.round(state.locationAccuracy) + " m");
+        var scale = accuracyScale(state.locationAccuracy);
+        bits.push("accuracy about " + Math.round(state.locationAccuracy) + " m" +
+                  (scale ? " (" + scale + ")" : ""));
       }
+      bits.push(formatCoords(state.lat, state.lon));
       bits.push("location timezone: " + (state.tz || "loading…"));
       if (state.deviceTimezone && state.tz && state.deviceTimezone !== state.tz) {
         bits.push("device timezone: " + state.deviceTimezone);
       }
-      el.locationDetail.textContent = bits.join(" · ");
+      el.locationDetail.textContent = "";
+      bits.forEach(function (bit, i) {
+        if (i) el.locationDetail.appendChild(document.createTextNode(" · "));
+        el.locationDetail.appendChild(document.createTextNode(bit));
+      });
+      el.locationDetail.appendChild(document.createTextNode(" · "));
+      var link = document.createElement("a");
+      link.href = osmUrl(state.lat, state.lon);
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "View this point on OpenStreetMap";
+      var sr = document.createElement("span");
+      sr.className = "visually-hidden";
+      sr.textContent = " (opens in a new tab)";
+      link.appendChild(sr);
+      el.locationDetail.appendChild(link);
       el.locationDetail.hidden = false;
       el.changeLocationBtn.hidden = false;
       el.saveBtn.hidden = false;
@@ -1242,6 +1380,11 @@
         state.activeController.abort();
         state.activeController = null;
       }
+      if (state.placeController) {
+        state.placeController.abort();
+        state.placeController = null;
+      }
+      state.placeRequestId++;
       stopCountdown();
       state.lat = null;
       state.lon = null;
@@ -2301,6 +2444,12 @@
     function setLocation(lat, lon, label, source, accuracyMeters) {
       if (!validCoords(lat, lon)) return;
       state.locationEpoch++;
+      // A new selection supersedes any place name still being looked up.
+      if (state.placeController) {
+        state.placeController.abort();
+        state.placeController = null;
+      }
+      state.placeRequestId++;
       state.lat = lat;
       state.lon = lon;
       state.currentLabel = label || null;
@@ -2358,10 +2507,11 @@
             if (epoch !== state.locationEpoch) return;
             var acc = pos.coords && isFinite(pos.coords.accuracy)
               ? Math.round(pos.coords.accuracy) : null;
-            setStatus("Browser location" + (acc != null ? " (±" + acc + " m)" : ""), "exact");
+            setStatus(browserStatusText(null, acc), "exact");
             hideAlert();
             setLocation(pos.coords.latitude, pos.coords.longitude, "My location",
                         "browser", acc);
+            loadPlaceName(pos.coords.latitude, pos.coords.longitude, acc);
           },
           function (err) {
             if (epoch !== state.locationEpoch) {
