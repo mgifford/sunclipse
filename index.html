@@ -11,12 +11,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Sunclipse: an accessible predictor for brilliant sunsights and sunclipses — Buckminster Fuller's words for sunrise and sunset. Uses your location plus live cloud data to rate the next event from 0 to 100.">
+  <meta name="description" content="Sunclipse: an accessible guide to upcoming sunsights and sunclipses — Buckminster Fuller's words for sunrise and sunset. Uses your location plus forecast cloud data to give a provisional 0–100 guide for the next event.">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0F172A">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230F172A'/%3E%3Ccircle cx='16' cy='19' r='7' fill='%23F59E0B'/%3E%3Cpath d='M4 24h24' stroke='%2338BDF8' stroke-width='3'/%3E%3C/svg%3E">
   <title>Sunclipse &mdash; Sunsight &amp; Sunclipse Quality Predictor</title>
 
   <!-- SunCalc for accurate solar position / sunrise + sunset times -->
-  <script src="https://cdn.jsdelivr.net/npm/suncalc@1.9.0/suncalc.js"></script>
+  <script src="vendor/suncalc.js"></script>
 
   <!--
     Optional CARTO basemap key for the satellite map. The deploy workflow
@@ -546,16 +548,35 @@
       color: var(--text-muted);
     }
     .cloud-map .leaflet-control-attribution a { color: var(--focus-ring); }
+    .cloud-map .leaflet-control-zoom a {
+      width: 2.75rem !important;
+      height: 2.75rem !important;
+      line-height: 2.75rem !important;
+      font-size: 1.2rem;
+    }
+    .cloud-map .leaflet-control-layers label {
+      min-height: 2.75rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
 
     /* --- Alerts ------------------------------------------------------ */
     .alert {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem 1rem;
       border-radius: var(--radius);
       padding: 1rem 1.25rem;
       border: 1px solid var(--card-border);
       background: var(--card-bg);
       color: var(--text-main);
     }
+    .alert #retry-btn { margin-left: auto; }
     .alert.is-error { border-color: var(--poor); }
+    #main:focus { outline: none; }
+    .noscript { margin: 1rem; }
 
     footer .wrapper { color: var(--text-muted); font-size: 0.9rem; padding-block: 1rem 2.5rem; }
     footer a { color: var(--focus-ring); }
@@ -564,6 +585,12 @@
   </style>
 </head>
 <body>
+  <noscript>
+    <p class="alert is-error noscript">
+      Sunclipse needs JavaScript for solar times, location and the weather
+      forecast. Please enable JavaScript or use a browser that supports it.
+    </p>
+  </noscript>
   <a class="skip-link" href="#main">Skip to prediction</a>
 
   <header>
@@ -572,8 +599,8 @@
       <p class="tagline">
         Predicting brilliant <strong>sunsights</strong> and <strong>sunclipses</strong> &mdash;
         Buckminster Fuller&rsquo;s words for what we call sunrise and sunset.
-        A rating from 0&nbsp;to&nbsp;100 for the next event, from your location and live
-        cloud data. Fully keyboard-accessible and screen-reader friendly.
+        A provisional 0&nbsp;to&nbsp;100 guide for the next event, from your location and
+        forecast cloud data. Designed for keyboard and screen-reader use.
         <a href="#about-name">Why these words?</a>
       </p>
 
@@ -616,12 +643,13 @@
         <p class="search-msg" id="loc-hint">
           Type a place name to check its next sunsight or sunclipse.
         </p>
-        <ul class="search-results" id="loc-results" aria-label="Search results"></ul>
+        <p class="visually-hidden" id="search-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <ul class="search-results" id="loc-results"></ul>
       </form>
     </div>
   </header>
 
-  <main id="main">
+  <main id="main" tabindex="-1">
     <div class="wrapper">
 
       <!-- Sunsight / sunclipse mode toggle -->
@@ -642,8 +670,9 @@
       </fieldset>
 
       <!-- Global loading / error announcements -->
-      <div id="app-alert" class="alert" role="status" aria-live="polite">
-        Loading atmospheric data&hellip;
+      <div id="app-alert" class="alert" role="status" aria-live="polite" aria-atomic="true">
+        <span id="alert-text">Loading atmospheric data&hellip;</span>
+        <button type="button" class="btn btn-secondary" id="retry-btn" hidden>Retry</button>
       </div>
 
       <!-- ============ Section 1: Prediction Score Dashboard ============ -->
@@ -741,7 +770,7 @@
             <span>Light Trees<br>(&minus;10&nbsp;min)</span>
             <span>Heavy Canopy<br>(&minus;20&nbsp;min)</span>
           </div>
-          <p class="terrain-readout" id="terrain-readout" aria-live="polite" aria-atomic="true">
+          <p class="terrain-readout" id="terrain-readout">
             <strong>Flat Horizon</strong> selected &mdash; no timing adjustment.
           </p>
         </div>
@@ -750,7 +779,7 @@
       <!-- ============ Section 4: Atmospheric Data Grid ============ -->
       <section class="card" id="data-section" aria-labelledby="data-heading" hidden>
         <h2 id="data-heading">Atmospheric Data</h2>
-        <p class="card-note" id="data-note">Measured at the hour of the event.</p>
+        <p class="card-note" id="data-note">Forecast for the hour of the event.</p>
         <div class="data-grid">
 
           <div class="data-card" role="group" aria-labelledby="wc-title" aria-describedby="wc-desc">
@@ -901,10 +930,13 @@
       locInput:     document.getElementById("loc-input"),
       locResults:   document.getElementById("loc-results"),
       locHint:      document.getElementById("loc-hint"),
+      searchStatus: document.getElementById("search-status"),
       saveBtn:      document.getElementById("save-btn"),
       savedWrap:    document.getElementById("saved-wrap"),
       savedList:    document.getElementById("saved-list"),
       alert:        document.getElementById("app-alert"),
+      alertText:    document.getElementById("alert-text"),
+      retryBtn:     document.getElementById("retry-btn"),
 
       scoreSection: document.getElementById("score-section"),
       sinceSection: document.getElementById("since-section"),
@@ -972,9 +1004,20 @@
       map: null,          // Leaflet map instance (lazy)
       mapLayers: {},      // observer marker, sun line, cloud overlay
       leaflet: 0,         // 0 not loaded, 1 loading, 2 ready
+      leafletWait: null,  // polling timer while Leaflet is loading
       terrainOffset: 0,   // minutes to shift (0..20)
       countdownTimer: null,
-      lastSrMinute: null
+      countdownActive: false,
+      lastAnnouncedPhase: null,
+      locationSource: null,
+      locationAccuracy: null,
+      locationEpoch: 0,   // increments on every deliberate location/mode change
+      weatherRequestId: 0,
+      activeController: null,
+      searchRequestId: 0,
+      searchController: null,
+      advancing: false,
+      dataStatus: "idle"  // idle | loading | ready | insufficient | error
     };
 
     function isSunrise() { return state.mode === "sunrise"; }
@@ -1032,19 +1075,46 @@
       catch (e) { return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
     }
 
+    function fmtDate(date) {
+      if (!(date instanceof Date) || isNaN(date.getTime())) return "n/a";
+      var opts = { weekday: "long", month: "short", day: "numeric" };
+      if (state.tz) opts.timeZone = state.tz;
+      try { return date.toLocaleDateString([], opts); }
+      catch (e) { return date.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" }); }
+    }
+
     function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
+
+    function validPct(value) {
+      return typeof value === "number" && isFinite(value) && value >= 0 && value <= 100;
+    }
+
+    function validNumber(value) {
+      return typeof value === "number" && isFinite(value);
+    }
 
     function addMinutes(date, mins) {
       return new Date(date.getTime() + mins * 60000);
     }
 
     function setAlert(message, isError) {
-      el.alert.textContent = message;
+      el.alertText.textContent = message;
       el.alert.classList.toggle("is-error", !!isError);
+      el.alert.setAttribute("role", isError ? "alert" : "status");
+      el.alert.setAttribute("aria-live", isError ? "assertive" : "polite");
       el.alert.hidden = false;
+      if (!isError) el.retryBtn.hidden = true;
     }
 
-    function hideAlert() { el.alert.hidden = true; }
+    function setError(message) {
+      setAlert(message, true);
+      el.retryBtn.hidden = false;
+    }
+
+    function hideAlert() {
+      el.alert.hidden = true;
+      el.retryBtn.hidden = true;
+    }
 
     function setStatus(text, kind) {
       el.statusText.textContent = text;
@@ -1059,6 +1129,7 @@
     // <=15%, then a linear penalty toward 0 at total overcast. (West for a
     // sunset, east for a sunrise.)
     function scoreHorizon(horizonLow) {
+      if (!validPct(horizonLow)) return null;
       if (horizonLow <= 15) return 1;
       return clamp(1 - (horizonLow - 15) / (100 - 15), 0, 1);
     }
@@ -1066,6 +1137,7 @@
     // Overhead canvas: mid/high clouds catch the colour. Peak between
     // 30-70% cover; severe penalty for a bare sky (0%) or overcast (>85%).
     function scoreCanvas(mid, high) {
+      if (!validPct(mid) || !validPct(high)) return null;
       var canvas = (mid + high) / 2;
       if (canvas < 30) {
         // 0% -> 0.10 (nothing to light up); 30% -> 1.0
@@ -1083,6 +1155,7 @@
     // Altitude mix: reward high cirrus and mid altocumulus, penalise
     // heavy local low cloud that blocks the direct view.
     function scoreAltitude(mid, high, localLow) {
+      if (!validPct(mid) || !validPct(high) || !validPct(localLow)) return null;
       var s = 0.3;
       s += Math.min(high, 60) / 60 * 0.40; // cirrus bonus
       s += Math.min(mid, 60) / 60 * 0.30;  // altocumulus bonus
@@ -1092,6 +1165,7 @@
 
     // Atmospheric clarity: drier air (<65% RH) and good visibility (>10km).
     function scoreClarity(humidity, visibilityKm) {
+      if (!validPct(humidity) || !validNumber(visibilityKm) || visibilityKm < 0) return null;
       var s = 0;
       s += humidity < 65 ? 0.5 : clamp(0.5 - ((humidity - 65) / 35) * 0.5, 0, 0.5);
       s += visibilityKm > 10 ? 0.5 : clamp((visibilityKm / 10) * 0.5, 0, 0.5);
@@ -1102,7 +1176,7 @@
     // wildfire smoke) deepens reds and oranges; thick smoke flattens the sky to
     // a dull grey/brown. Returns null when unknown so it drops out of the score.
     function scoreAerosol(aod) {
-      if (aod === null || aod === undefined || isNaN(aod)) return null;
+      if (!validNumber(aod) || aod < 0) return null;
       if (aod < 0.10) return 0.7 + (aod / 0.10) * 0.3;   // clean: nice, not enhanced
       if (aod <= 0.35) return 1;                          // sweet spot: vivid
       if (aod <= 0.70) return clamp(1 - (aod - 0.35) / 0.35 * 0.6, 0.4, 1); // getting smoky
@@ -1112,25 +1186,31 @@
     // Plain-language descriptor for an AOD value.
     function aerosolLabel(aod) {
       if (aod === null || aod === undefined || isNaN(aod)) return null;
-      if (aod < 0.10) return { text: "Very clean air", effect: "clear but less dramatic" };
-      if (aod <= 0.35) return { text: "Light haze / smoke", effect: "enhancing the colour" };
-      if (aod <= 0.70) return { text: "Moderate smoke", effect: "starting to mute the colour" };
-      return { text: "Heavy smoke", effect: "dulling the sky to grey" };
+      if (aod < 0.10) return { text: "Very clean air", effect: "less haze to scatter light" };
+      if (aod <= 0.35) return { text: "Light haze / smoke", effect: "some haze present" };
+      if (aod <= 0.70) return { text: "Moderate smoke", effect: "may mute the colour" };
+      return { text: "Heavy smoke", effect: "likely to dull the sky" };
     }
 
     function categoryFor(score) {
-      var kind = isSunrise() ? "Sunsight" : "Sunclipse";
-      if (score >= 90) return { label: "Vivid Burn Expected", cls: "vivid" };
-      if (score >= 70) return { label: "High Quality " + kind, cls: "high" };
-      if (score >= 45) return { label: "Moderate / Average View", cls: "moderate" };
-      return { label: "Low / Obscured (Skip)", cls: "low" };
+      if (score >= 90) return { label: "High colour potential (provisional)", cls: "vivid" };
+      if (score >= 70) return { label: "Good colour potential (provisional)", cls: "high" };
+      if (score >= 45) return { label: "Mixed colour potential", cls: "moderate" };
+      return { label: "Low / obscured (provisional)", cls: "low" };
     }
 
     // Weighted average of the factors that have data; a missing factor (e.g. no
     // aerosol reading) drops out and the remaining weights are renormalized.
     function computeScore(m) {
+      // Essential inputs: without these, do not invent a score. Aerosol is
+      // optional and is the only factor that may drop out.
+      if (!validPct(m.horizonLow) || !validPct(m.mid) || !validPct(m.high) ||
+          !validPct(m.localLow) || !validPct(m.humidity) ||
+          !validNumber(m.visibilityKm) || m.visibilityKm < 0) {
+        return null;
+      }
       var factors = [
-        { w: WEIGHTS.horizon,  v: (m.horizonLow === null) ? null : scoreHorizon(m.horizonLow) },
+        { w: WEIGHTS.horizon,  v: scoreHorizon(m.horizonLow) },
         { w: WEIGHTS.canvas,   v: scoreCanvas(m.mid, m.high) },
         { w: WEIGHTS.altitude, v: scoreAltitude(m.mid, m.high, m.localLow) },
         { w: WEIGHTS.clarity,  v: scoreClarity(m.humidity, m.visibilityKm) },
@@ -1140,7 +1220,7 @@
       factors.forEach(function (f) {
         if (f.v !== null) { acc += f.v * f.w; wSum += f.w; }
       });
-      return wSum > 0 ? Math.round(clamp(acc / wSum, 0, 1) * 100) : 0;
+      return wSum > 0 ? Math.round(clamp(acc / wSum, 0, 1) * 100) : null;
     }
 
     /* ============================================================
@@ -1165,14 +1245,30 @@
       el.scoreBadge.className = "badge " + cat.cls;
     }
 
+    function renderInsufficient(m) {
+      el.scoreSection.hidden = false;
+      el.radialValue.style.stroke = "var(--track)";
+      el.radialValue.setAttribute("stroke-dasharray", RADIAL_CIRCUMFERENCE.toFixed(1));
+      el.radialValue.setAttribute("stroke-dashoffset", RADIAL_CIRCUMFERENCE.toFixed(1));
+      el.radialNumber.textContent = "–";
+      el.radialTitle.textContent = "Quality score: insufficient data";
+      el.scoreBadge.textContent = "Insufficient data";
+      el.scoreBadge.className = "badge low";
+      el.scoreSummary.textContent =
+        "The forecast loaded, but essential cloud or visibility fields are missing, " +
+        "so no score can be calculated. The timeline and direction are still shown.";
+      el.dataSection.hidden = false;
+      renderData(m);
+    }
+
     function renderSummary(score, cat, m) {
       var s;
       if (score >= 70) {
-        s = "Conditions look promising (" + score + "/100). " +
+        s = "Colour potential looks high on this heuristic (" + score + "/100). " +
             "A " + pct(m.horizonLow) + " " + horizonWord() + " horizon lets light through, and " +
-            "partial overhead cloud should catch the colour. Worth heading out.";
+            "the overhead cloud may catch some colour. Possibly worth watching.";
       } else if (score >= 45) {
-        s = "An average outlook (" + score + "/100). " +
+        s = "A mixed outlook (" + score + "/100). " +
             "Some potential, but " +
             (m.horizonLow > 40 ? "cloud on the " + horizonWord() + " horizon may mute the light. "
                             : "the overhead canvas is less than ideal. ") +
@@ -1182,19 +1278,20 @@
             (m.horizonLow > 60 ? "Heavy cloud on the " + horizonWord() + " horizon will likely block the light. "
              : (m.mid + m.high) / 2 > 85 ? "The sky is overcast, hiding the sun. "
              : "There is little cloud to catch any colour. ") +
-            "Probably one to skip.";
+            "Treat this as a low-probability maybe.";
       }
       el.scoreSummary.textContent = s;
     }
 
     function renderData(m) {
       el.dataSection.hidden = false;
-      el.dataNote.textContent = "Measured at the hour of astronomical " + eventWord() + ".";
+      el.dataNote.textContent = "Forecast for the hour of apparent " + eventWord() + ".";
       var card = state.bearingCardinal || (isSunrise() ? "E" : "W");
       el.wcTitle.textContent = card + " Horizon (toward the sun)";
       el.wcDesc.textContent =
-        "Low cloud sampled along the corridor toward the " + card +
-        " horizon, where the sun’s light skims in. Clear here lets colour through.";
+        "Low cloud sampled along a heuristic corridor toward the " + card +
+        " horizon. Clear here may let more light through; the forecast grid cannot " +
+        "resolve the local horizon.";
       el.mDirection.textContent = (state.bearing !== null)
         ? Math.round(state.bearing) + "° " + state.bearingCardinal
         : "n/a";
@@ -1278,14 +1375,12 @@
           ? "Stay later: " + bits.join(", ") + "." : "";
       }
 
-      // --- Horizon distance (the "how far is the horizon" insight) ---
-      var eye = 1.7 + (state.elevation || 0);      // standing eye height + ground
-      var distKm = 3.57 * Math.sqrt(eye);          // geometric horizon, flat terrain
+      // --- Geometric horizon over a smooth sea-level surface ---
+      var distKm = 3.57 * Math.sqrt(1.7);
       el.skyHorizon.textContent =
-        "Horizon: from " + (state.elevation != null ? "~" + Math.round(state.elevation) +
-        " m elevation " : "eye level ") + "you can see about " + distKm.toFixed(0) +
-        " km to the true horizon (flat terrain) — but the clouds that catch the colour " +
-        "are often 100+ km out, which is why this tool samples along a 150 km corridor.";
+        "Geometric horizon over a smooth sea-level surface: about " + distKm.toFixed(0) +
+        " km from eye level. Your actual view depends on local terrain, trees and " +
+        "buildings; the illuminated clouds can be overhead or many kilometres away.";
 
       el.skySection.hidden = false;
     }
@@ -1308,13 +1403,13 @@
           {
             time: addMinutes(ev, -20),
             endTime: addMinutes(ev, -10),
-            label: "Peak Cloud Burn",
-            desc: "The best colour, as high clouds catch the light before the sun."
+            label: "Estimated Colour Peak",
+            desc: "A heuristic window when high cloud may catch colour before sunrise."
           },
           {
             time: ev,
             label: "Sunsight",
-            desc: "The sun comes into sight over the true horizon (astronomical sunrise)." + dir
+            desc: "The Sun reaches the apparent horizon (standard refraction)." + dir
           },
           {
             time: addMinutes(ev, 15 + t),
@@ -1323,8 +1418,8 @@
           },
           {
             time: addMinutes(ev, 25),
-            label: "Give Up / Cutoff",
-            desc: "Colour fades into full daylight."
+            label: "Viewing Cutoff",
+            desc: "Colour usually fades into full daylight."
           }
         ];
       }
@@ -1343,18 +1438,18 @@
         {
           time: ev,
           label: "Sunclipse",
-          desc: "The sun is eclipsed by the true horizon (astronomical sunset)." + dir
+          desc: "The Sun reaches the apparent horizon (standard refraction)." + dir
         },
         {
           time: addMinutes(ev, 10),
           endTime: addMinutes(ev, 20),
-          label: "Peak Cloud Burn",
-          desc: "The best colour, as clouds light up from below."
+          label: "Estimated Colour Peak",
+          desc: "A heuristic window when clouds may light up from below."
         },
         {
           time: addMinutes(ev, 25),
-          label: "Give Up / Cutoff",
-          desc: "Civil twilight ends and colour fades to blue."
+          label: "Viewing Cutoff",
+          desc: "Colour usually fades to blue; civil twilight may continue longer at high latitudes."
         }
       ];
     }
@@ -1362,11 +1457,13 @@
     function renderTimeline() {
       if (!state.event) return;
       el.timelineSection.hidden = false;
-      el.timelineNote.textContent = state.tz
-        ? "Times are shown in the location’s local time (" + state.tz +
-          ") and update with the terrain slider below."
-        : "Times are shown in your device’s local timezone and update with the " +
-          "terrain slider below.";
+      var tzLabel = state.tz
+        ? "location time (" + state.tz + ")"
+        : "your device's timezone until the location forecast loads";
+      el.timelineNote.textContent =
+        "Next " + eventWord() + " on " + fmtDate(state.event) +
+        ". Times are shown in " + tzLabel +
+        " and update with the terrain slider below.";
       var phases = timelinePhases();
       var html = "";
       phases.forEach(function (p) {
@@ -1387,6 +1484,54 @@
       updateCountdown();
     }
 
+    // Next sunrise or sunset strictly after `now`, across a few candidate days.
+    function nextOpportunityAfter(now) {
+      if (typeof SunCalc === "undefined" || state.lat == null || state.lon == null) return null;
+      var found = [];
+      for (var i = 0; i < 4; i++) {
+        var d = new Date(now + i * 86400000);
+        var T = SunCalc.getTimes(d, state.lat, state.lon);
+        ["sunrise", "sunset"].forEach(function (type) {
+          var t = T[type];
+          if (t instanceof Date && !isNaN(t.getTime()) && t.getTime() > now) {
+            found.push({ type: type, time: t });
+          }
+        });
+      }
+      var seen = {};
+      found = found.filter(function (e) {
+        var key = e.type + ":" + Math.round(e.time.getTime() / 60000);
+        if (seen[key]) return false;
+        seen[key] = true;
+        return true;
+      });
+      found.sort(function (a, b) { return a.time.getTime() - b.time.getTime(); });
+      return found[0] || null;
+    }
+
+    function advanceToNextEvent() {
+      if (state.advancing || state.lat == null) return;
+      state.advancing = true;
+      var next = nextOpportunityAfter(Date.now());
+      if (!next) {
+        el.countdownValue.textContent = "Unavailable";
+        el.countdownLabel.textContent = "no upcoming sunsight or sunclipse in reach";
+        announceCountdown("No upcoming sunsight or sunclipse is available at this location.");
+        stopCountdown();
+        state.advancing = false;
+        return;
+      }
+      state.mode = next.type === "sunrise" ? "sunrise" : "sunset";
+      syncModeRadios();
+      announceCountdown(
+        "This viewing window has passed. The next opportunity is " +
+        (next.type === "sunrise" ? "a sunsight" : "a sunclipse") + " on " +
+        fmtDate(next.time) + " at " + fmtTime(next.time) + "."
+      );
+      state.advancing = false;
+      runPrediction(state.lat, state.lon);
+    }
+
     function updateCountdown() {
       if (!state.event) return;
       var phases = timelinePhases();
@@ -1398,14 +1543,17 @@
       }
 
       if (!next) {
-        el.countdownValue.textContent = "Ended";
-        el.countdownLabel.textContent = "this " + eventWord() + " window has passed";
-        announceCountdown("This " + eventWord() + " viewing window has passed.");
-        stopCountdown();
+        el.countdownValue.textContent = "0:00";
+        el.countdownLabel.textContent = "this viewing window has passed";
+        advanceToNextEvent();
         return;
       }
 
-      var diff = Math.max(0, next.time.getTime() - now);
+      // Inside a ranged phase (e.g. the estimated colour peak), count to the
+      // end of the range instead of showing 00:00 against a past start.
+      var target = next.time.getTime() > now ? next.time : (next.endTime || next.time);
+      var inside = target.getTime() !== next.time.getTime();
+      var diff = Math.max(0, target.getTime() - now);
       var totalSec = Math.floor(diff / 1000);
       var h = Math.floor(totalSec / 3600);
       var mm = Math.floor((totalSec % 3600) / 60);
@@ -1414,31 +1562,58 @@
 
       el.countdownValue.textContent =
         (h > 0 ? pad(h) + ":" : "") + pad(mm) + ":" + pad(ss);
-      el.countdownLabel.textContent = "until " + next.label;
+      el.countdownLabel.textContent = inside
+        ? "left in " + next.label
+        : "until " + next.label;
 
-      // Announce to screen readers at most once a minute (avoids per-second spam).
-      var minutesLeft = Math.ceil(diff / 60000);
-      if (minutesLeft !== state.lastSrMinute) {
-        state.lastSrMinute = minutesLeft;
+      var phaseKey = (inside ? "inside:" : "until:") + next.label;
+      if (phaseKey !== state.lastAnnouncedPhase) {
+        state.lastAnnouncedPhase = phaseKey;
         announceCountdown(
-          "About " + minutesLeft + " minute" + (minutesLeft === 1 ? "" : "s") +
-          " until " + next.label + "."
+          inside
+            ? next.label + " underway; about " + Math.ceil(diff / 60000) + " minutes left."
+            : "About " + Math.ceil(diff / 60000) + " minutes until " + next.label + "."
         );
       }
+      scheduleCountdownTick();
     }
 
     function announceCountdown(text) {
       if (el.countdownSr) el.countdownSr.textContent = text;
     }
 
+    function scheduleCountdownTick() {
+      if (!state.countdownActive || state.countdownTimer) return;
+      var phases = timelinePhases();
+      var now = Date.now();
+      var target = null;
+      for (var i = 0; i < phases.length; i++) {
+        var end = phases[i].endTime || phases[i].time;
+        if (end.getTime() > now) {
+          target = phases[i].time.getTime() > now ? phases[i].time : (phases[i].endTime || phases[i].time);
+          break;
+        }
+      }
+      var ms = target ? target.getTime() - now : 0;
+      var delay = ms > 3600000 ? 60000 : (ms > 60000 ? 15000 : 1000);
+      state.countdownTimer = setTimeout(function () {
+        state.countdownTimer = null;
+        updateCountdown();
+      }, delay);
+    }
+
     function startCountdown() {
       stopCountdown();
+      if (!state.event) return;
+      state.countdownActive = true;
+      state.lastAnnouncedPhase = null;
       updateCountdown();
-      state.countdownTimer = setInterval(updateCountdown, 1000);
     }
+
     function stopCountdown() {
+      state.countdownActive = false;
       if (state.countdownTimer) {
-        clearInterval(state.countdownTimer);
+        clearTimeout(state.countdownTimer);
         state.countdownTimer = null;
       }
     }
@@ -1497,9 +1672,12 @@
     function nearestHourIndex(timeArray, when, offsetSec) {
       var target = when.getTime();
       var off = (offsetSec || 0) * 1000;
-      var bestIdx = 0, best = Infinity;
+      var bestIdx = -1, best = Infinity;
       for (var i = 0; i < timeArray.length; i++) {
-        var t = Date.parse(timeArray[i] + ":00Z") - off;
+        var raw = timeArray[i];
+        var t = typeof raw === "number"
+          ? raw * 1000
+          : Date.parse(raw + ":00Z") - off;
         var d = Math.abs(t - target);
         if (d < best) { best = d; bestIdx = i; }
       }
@@ -1522,7 +1700,7 @@
       // times are then shown in the place's local time, not the viewer's.
       var params = "hourly=cloud_cover,cloud_cover_low,cloud_cover_mid," +
                    "cloud_cover_high,relative_humidity_2m,visibility" +
-                   "&forecast_days=2&timezone=auto";
+                   "&forecast_days=2&timezone=auto&timeformat=unixtime";
       var mainUrl = "https://api.open-meteo.com/v1/forecast?latitude=" +
                     lat + "&longitude=" + lon + "&" + params;
 
@@ -1537,85 +1715,131 @@
           dist: pt.dist,
           weight: pt.weight,
           url: "https://api.open-meteo.com/v1/forecast?latitude=" + p.lat +
-               "&longitude=" + p.lon + "&hourly=cloud_cover_low&forecast_days=2"
+               "&longitude=" + p.lon + "&hourly=cloud_cover_low&forecast_days=2" +
+               "&timeformat=unixtime"
         };
       });
       // Air quality (separate Open-Meteo host) for aerosol optical depth —
       // the smoke/haze signal. Sampled at the observer's location.
       var aqUrl = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" +
                   lat + "&longitude=" + lon +
-                  "&hourly=aerosol_optical_depth&forecast_days=2";
+                  "&hourly=aerosol_optical_depth&forecast_days=2" +
+                  "&timeformat=unixtime";
 
       return { mainUrl: mainUrl, corridor: corridor, aqUrl: aqUrl };
     }
 
-    function fetchJson(url) {
-      return fetch(url).then(function (r) {
+    function fetchJson(url, signal) {
+      return fetch(url, { signal: signal }).then(function (r) {
         if (!r.ok) throw new Error("Weather request failed (" + r.status + ")");
         return r.json();
       });
     }
 
-    // Non-essential fetch: resolves to null on any failure so one bad request
-    // (a corridor point, air quality) never sinks the whole prediction.
-    function fetchJsonSafe(url) {
-      return fetch(url)
+    // Non-essential fetch: resolves to null on failure, but never swallows an
+    // abort. A stale request must not look like a successful empty response.
+    function fetchJsonSafe(url, signal) {
+      return fetch(url, { signal: signal })
         .then(function (r) { return r.ok ? r.json() : null; })
-        .catch(function () { return null; });
+        .catch(function (err) {
+          if (err && err.name === "AbortError") throw err;
+          return null;
+        });
     }
 
     function runPrediction(lat, lon) {
       state.lat = lat;
       state.lon = lon;
 
+      if (state.activeController) state.activeController.abort();
+      var controller = new AbortController();
+      state.activeController = controller;
+      var requestId = ++state.weatherRequestId;
+      var epoch = state.locationEpoch;
+
+      function stale() {
+        return controller.signal.aborted ||
+               requestId !== state.weatherRequestId ||
+               epoch !== state.locationEpoch;
+      }
+
       if (typeof SunCalc === "undefined") {
-        setAlert("Could not load the SunCalc library, so solar times are " +
-                 "unavailable. Check your connection and reload.", true);
+        state.dataStatus = "error";
+        setError("Could not load the SunCalc library, so solar times are " +
+                 "unavailable. Check your connection and reload.");
         return;
       }
 
-      state.event = nextEvent(lat, lon);
-      if (!(state.event instanceof Date) || isNaN(state.event.getTime())) {
-        setAlert("No " + eventWord() + " occurs at this location right now " +
-                 "(polar day or night), so a prediction cannot be made.", true);
+      var ev = nextEvent(lat, lon);
+      if (!(ev instanceof Date) || isNaN(ev.getTime())) {
+        state.dataStatus = "error";
+        state.event = null;
+        state.lastScore = null;
+        el.scoreSection.hidden = true;
+        el.dataSection.hidden = true;
+        el.sinceSection.hidden = true;
+        el.skySection.hidden = true;
+        el.timelineSection.hidden = true;
+        stopCountdown();
+        setError("No " + eventWord() + " occurs at this location right now " +
+                 "(polar day or night), so a prediction cannot be made.");
         return;
       }
 
-      // Where on the horizon the sun actually meets it (varies with season and
-      // latitude — only due east/west at the equinoxes).
-      state.bearing = sunBearing(state.event, lat, lon);
+      state.event = ev;
+      state.lastScore = null;
+      state.tz = null;
+      state.elevation = null;
+      state.corridor = null;
+      state.dataStatus = "loading";
+      state.lastAnnouncedPhase = null;
+
+      // Where on the horizon the Sun actually meets it (varies with season and
+      // latitude — only due E/W at the equinoxes).
+      state.bearing = sunBearing(ev, lat, lon);
       state.bearingCardinal = bearingToCardinal(state.bearing);
 
+      // The solar schedule and countdown are useful before (and without) weather.
+      el.scoreSection.hidden = true;
+      el.dataSection.hidden = true;
+      el.sinceSection.hidden = true;
+      el.timelineSection.hidden = false;
+      el.skySection.hidden = true;
+      renderTimeline();
+      startCountdown();
       setAlert("Loading atmospheric data for the next " + eventWord() + "…", false);
 
       var urls = buildForecastUrls(lat, lon);
-      var fetches = [fetchJson(urls.mainUrl)]
-        .concat(urls.corridor.map(function (c) { return fetchJsonSafe(c.url); }))
-        .concat([fetchJsonSafe(urls.aqUrl)]);
+      var fetches = [fetchJson(urls.mainUrl, controller.signal)]
+        .concat(urls.corridor.map(function (c) {
+          return fetchJsonSafe(c.url, controller.signal);
+        }))
+        .concat([fetchJsonSafe(urls.aqUrl, controller.signal)]);
       Promise.all(fetches)
         .then(function (results) {
+          if (stale()) return;
           var main = results[0];
           var aq = results[results.length - 1];
           if (!main.hourly || !main.hourly.time) {
             throw new Error("Unexpected weather response.");
           }
-          // The location's own timezone (from timezone=auto) drives all display.
+
+          // The location's own timezone (from timezone=auto) drives display only.
           state.tz = main.timezone || null;
           state.tzOffsetSec = (typeof main.utc_offset_seconds === "number")
             ? main.utc_offset_seconds : 0;
-
-          var idx = nearestHourIndex(main.hourly.time, state.event, state.tzOffsetSec);
           state.elevation = (typeof main.elevation === "number") ? main.elevation : null;
 
+          var idx = nearestHourIndex(main.hourly.time, ev, state.tzOffsetSec);
+
           // Blend the corridor's low-cloud samples (weighted, skipping gaps).
-          // Corridor responses are GMT (no timezone param) -> offset 0.
           var samples = [], acc = 0, wSum = 0;
           urls.corridor.forEach(function (c, i) {
             var resp = results[i + 1];
             var low = null;
             if (resp && resp.hourly && resp.hourly.time) {
               low = num(resp.hourly.cloud_cover_low,
-                        nearestHourIndex(resp.hourly.time, state.event, 0));
+                        nearestHourIndex(resp.hourly.time, ev, 0));
             }
             samples.push({ dist: c.dist, low: low });
             if (low !== null) { acc += low * c.weight; wSum += c.weight; }
@@ -1626,7 +1850,7 @@
           var aod = null;
           if (aq && aq.hourly && aq.hourly.time) {
             aod = num(aq.hourly.aerosol_optical_depth,
-                      nearestHourIndex(aq.hourly.time, state.event, 0));
+                      nearestHourIndex(aq.hourly.time, ev, 0));
           }
 
           var m = {
@@ -1640,32 +1864,58 @@
             aod:          aod
           };
 
+          if (stale()) return;
           var score = computeScore(m);
-          var cat = categoryFor(score);
-
-          state.lastScore = score;
-          hideAlert();
-          renderScore(score, cat);
-          renderSummary(score, cat, m);
-          renderData(m);
-          renderTimeline();
-          renderSky();
-          renderSinceLast(recordVisit(lat, lon, score));
           el.terrainSection.hidden = false;
           el.mapSection.hidden = false;
-          if (state.map) updateMap(); // refresh markers if the map is open
-          startCountdown();
+
+          if (score === null) {
+            state.dataStatus = "insufficient";
+            state.lastScore = null;
+            renderInsufficient(m);
+            renderData(m);
+            renderTimeline();
+            renderSky();
+            el.sinceSection.hidden = true;
+            setAlert("The forecast loaded, but essential cloud or visibility fields " +
+                     "are missing, so no score was calculated. The timeline and " +
+                     "direction are still available.", false);
+          } else {
+            state.dataStatus = "ready";
+            state.lastScore = score;
+            var cat = categoryFor(score);
+            hideAlert();
+            renderScore(score, cat);
+            renderSummary(score, cat, m);
+            renderData(m);
+            renderTimeline();
+            renderSky();
+            renderSinceLast(recordVisit(lat, lon, score));
+          }
+          if (state.map) updateMap();
         })
         .catch(function (err) {
-          setAlert("Sorry, we couldn’t load the weather forecast: " +
-                   err.message + " You can try the precise GPS button or reload.", true);
+          if (err && err.name === "AbortError") return;
+          if (stale()) return;
+          state.dataStatus = "error";
+          state.lastScore = null;
+          el.scoreSection.hidden = true;
+          el.dataSection.hidden = true;
+          el.sinceSection.hidden = true;
+          setError("Sorry, we couldn’t load the weather forecast: " +
+                   (err && err.message ? err.message : "network error") +
+                   ". The solar timeline and countdown are still available; " +
+                   "retry or choose another place.");
+        })
+        .finally(function () {
+          if (state.activeController === controller) state.activeController = null;
         });
     }
 
     function num(arr, i) {
       if (!arr || i == null || i < 0 || i >= arr.length) return null;
       var v = arr[i];
-      return (v === null || v === undefined) ? null : v;
+      return (typeof v === "number" && isFinite(v)) ? v : null;
     }
 
     /* ============================================================
@@ -1696,38 +1946,48 @@
       if (r) r.checked = true;
     }
 
+    function validCoords(lat, lon) {
+      return typeof lat === "number" && isFinite(lat) && lat >= -90 && lat <= 90 &&
+             typeof lon === "number" && isFinite(lon) && lon >= -180 && lon <= 180;
+    }
+
     // Single entry point for every location source (IP, GPS, search).
-    function setLocation(lat, lon, label) {
+    function setLocation(lat, lon, label, source, accuracyMeters) {
+      if (!validCoords(lat, lon)) return;
+      state.locationEpoch++;
       state.lat = lat;
       state.lon = lon;
       state.currentLabel = label || null;
+      state.locationSource = source || "unknown";
+      state.locationAccuracy = (typeof accuracyMeters === "number" && isFinite(accuracyMeters))
+        ? accuracyMeters : null;
       el.saveBtn.hidden = false;
       if (!state.modeExplicit && typeof SunCalc !== "undefined") {
         state.mode = pickDefaultMode(lat, lon);
-        state.lastSrMinute = null;
         syncModeRadios();
       }
       runPrediction(lat, lon);
     }
 
     function loadByIp() {
+      var epoch = state.locationEpoch;
       setStatus("Detecting your approximate location…", null);
       fetchJson("https://ipapi.co/json/")
         .then(function (data) {
-          if (data && typeof data.latitude === "number" &&
-              typeof data.longitude === "number") {
-            var place = [data.city, data.region, data.country_name]
-              .filter(Boolean).join(", ");
+          if (epoch !== state.locationEpoch) return;
+          if (data && validCoords(data.latitude, data.longitude)) {
+            var place = joinPlaceParts([data.city, data.region, data.country_name]);
             setStatus("Approximate (IP)" + (place ? " — " + place : ""), "approx");
-            setLocation(data.latitude, data.longitude, place || null);
+            setLocation(data.latitude, data.longitude, place || null, "ip", null);
           } else {
-            throw new Error("no coordinates returned");
+            throw new Error("no valid coordinates returned");
           }
         })
         .catch(function () {
+          if (epoch !== state.locationEpoch) return;
           setStatus("Location unavailable — search or use GPS", "error");
-          setAlert("We couldn’t detect your approximate location automatically. " +
-                   "Search for your town below, or use the “Use Precise GPS” button.", true);
+          setError("We couldn’t detect your approximate location automatically. " +
+                   "Search for your town below, or use the “Use Precise GPS” button.");
         });
     }
 
@@ -1738,40 +1998,51 @@
         return;
       }
       el.gpsBtn.disabled = true;
-      setStatus("Requesting precise location…", null);
+      setStatus("Requesting browser location…", null);
+      var epoch = state.locationEpoch;
 
-      // Try GPS-grade accuracy first; if it times out or is unavailable (common
-      // on desktops with no GPS), retry once with faster network-based location.
+      // Try browser/network location first; high accuracy is a fallback for
+      // devices that can provide it, not a promise of GPS.
       var attempt = function (highAccuracy, isRetry) {
         navigator.geolocation.getCurrentPosition(
           function (pos) {
             el.gpsBtn.disabled = false;
-            setStatus("Exact (GPS)", "exact");
+            if (epoch !== state.locationEpoch) return;
+            var acc = pos.coords && isFinite(pos.coords.accuracy)
+              ? Math.round(pos.coords.accuracy) : null;
+            setStatus("Browser location" + (acc != null ? " (±" + acc + " m)" : ""), "exact");
             hideAlert();
-            setLocation(pos.coords.latitude, pos.coords.longitude, "My location");
+            setLocation(pos.coords.latitude, pos.coords.longitude, "My location",
+                        "browser", acc);
           },
           function (err) {
-            if (!isRetry && err.code !== err.PERMISSION_DENIED) {
+            if (epoch !== state.locationEpoch) {
+              el.gpsBtn.disabled = false;
+              return;
+            }
+            if (!isRetry && err.code !== 1) {
               setStatus("Retrying with network location…", null);
               attempt(false, true);
               return;
             }
             el.gpsBtn.disabled = false;
             var msg;
-            if (err.code === err.PERMISSION_DENIED) {
-              msg = "Precise location is blocked for this site. Allow location in " +
-                    "your browser’s site settings, or search for your town below.";
-            } else if (err.code === err.POSITION_UNAVAILABLE) {
+            if (err.code === 1) {
+              msg = "Location is blocked for this site. Allow location in your " +
+                    "browser’s site settings, or search for your town below.";
+            } else if (err.code === 2) {
               msg = "Your device couldn’t determine a location — often no GPS " +
                     "hardware, or location services are switched off. Try searching " +
                     "for your town below.";
-            } else {
+            } else if (err.code === 3) {
               msg = "The location request timed out. Try again, or search for your " +
                     "town below.";
+            } else {
+              msg = "Your browser could not provide a location. Search for your town below.";
             }
-            setStatus(state.lat ? "Approximate (IP)" : "Location unavailable",
-                      state.lat ? "approx" : "error");
-            setAlert(msg, true);
+            setStatus(state.lat != null ? "Approximate (IP)" : "Location unavailable",
+                      state.lat != null ? "approx" : "error");
+            setError(msg);
           },
           {
             enableHighAccuracy: highAccuracy,
@@ -1780,7 +2051,7 @@
           }
         );
       };
-      attempt(true, false);
+      attempt(false, false);
     }
 
     /* ============================================================
@@ -1788,15 +2059,27 @@
     ============================================================ */
     function searchMessage(text) {
       el.locResults.innerHTML = "";
+      if (el.searchStatus) el.searchStatus.textContent = text;
       var li = document.createElement("li");
       li.className = "search-msg";
-      li.setAttribute("role", "status");
       li.textContent = text;
       el.locResults.appendChild(li);
     }
 
+    function joinPlaceParts(parts) {
+      var clean = parts.filter(Boolean);
+      // Avoid "Bangkok, Bangkok, Thailand" when the region repeats the city.
+      if (clean.length > 2 && clean[1] === clean[0]) clean.splice(1, 1);
+      return clean.join(", ");
+    }
+
     function labelFor(r) {
-      return [r.name, r.admin1, r.country].filter(Boolean).join(", ");
+      return joinPlaceParts([r.name, r.admin1, r.country]);
+    }
+
+    function focusMain() {
+      var main = document.getElementById("main");
+      if (main && typeof main.focus === "function") main.focus();
     }
 
     function renderResults(results) {
@@ -1809,16 +2092,15 @@
         searchMessage("No matching places found. Try a different spelling or add a region.");
         return;
       }
-      var status = document.createElement("li");
-      status.className = "visually-hidden";
-      status.setAttribute("role", "status");
-      status.textContent = results.length + " place" +
-        (results.length === 1 ? "" : "s") + " found. Choose one.";
-      el.locResults.appendChild(status);
+      if (el.searchStatus) {
+        el.searchStatus.textContent = results.length + " place" +
+          (results.length === 1 ? "" : "s") + " found. Choose one.";
+      }
 
       results.forEach(function (r) {
-        if (typeof r.latitude !== "number" || typeof r.longitude !== "number") return;
+        if (!validCoords(r.latitude, r.longitude)) return;
         var label = labelFor(r);
+        if (!label) return;
         var li = document.createElement("li");
         var btn = document.createElement("button");
         btn.type = "button";
@@ -1826,9 +2108,11 @@
         btn.addEventListener("click", function () {
           el.locInput.value = label;
           el.locResults.innerHTML = "";
+          if (el.searchStatus) el.searchStatus.textContent = "Location selected: " + label;
           setStatus("Location: " + label, "searched");
           hideAlert();
-          setLocation(r.latitude, r.longitude, label);
+          setLocation(r.latitude, r.longitude, label, "search", null);
+          focusMain();
         });
         li.appendChild(btn);
         el.locResults.appendChild(li);
@@ -1839,12 +2123,26 @@
       e.preventDefault();
       var q = el.locInput.value.trim();
       if (!q) { el.locInput.focus(); return; }
+      if (state.searchController) state.searchController.abort();
+      var controller = new AbortController();
+      state.searchController = controller;
+      var requestId = ++state.searchRequestId;
       searchMessage("Searching…");
       var url = "https://geocoding-api.open-meteo.com/v1/search?name=" +
                 encodeURIComponent(q) + "&count=6&language=en&format=json";
-      fetchJson(url)
-        .then(function (data) { renderResults((data && data.results) || []); })
-        .catch(function () { renderResults(null); });
+      fetchJson(url, controller.signal)
+        .then(function (data) {
+          if (requestId !== state.searchRequestId || controller.signal.aborted) return;
+          renderResults((data && data.results) || []);
+        })
+        .catch(function (err) {
+          if (err && err.name === "AbortError") return;
+          if (requestId !== state.searchRequestId) return;
+          renderResults(null);
+        })
+        .finally(function () {
+          if (state.searchController === controller) state.searchController = null;
+        });
     }
 
     /* ============================================================
@@ -1879,6 +2177,7 @@
         day: today,
         at: Date.now(),
         bearing: state.bearing,
+        eventMs: state.event.getTime(),
         eventMin: state.event.getHours() * 60 + state.event.getMinutes(),
         eventLabel: fmtTime(state.event),
         score: score
@@ -1905,14 +2204,24 @@
       var verb = isSunrise() ? "rises" : "sets";
       var parts = [];
 
-      // When
-      var days = Math.max(1, Math.round((Date.now() - prev.at) / 86400000));
+      // When (prefer calendar-day difference over elapsed milliseconds).
+      var today = dayStamp(new Date());
+      var days;
+      if (prev.day) {
+        var prevDate = new Date(prev.day + "T12:00:00");
+        var todayDate = new Date(today + "T12:00:00");
+        days = Math.max(1, Math.round((todayDate - prevDate) / 86400000));
+      } else {
+        days = Math.max(1, Math.round((Date.now() - prev.at) / 86400000));
+      }
       var when = days === 1 ? "yesterday" : days + " days ago";
 
       // Time-of-day shift
       var timeMsg;
-      if (typeof prev.eventMin === "number") {
-        var dt = (state.event.getHours() * 60 + state.event.getMinutes()) - prev.eventMin;
+      if (typeof prev.eventMs === "number" || typeof prev.eventMin === "number") {
+        var dt = typeof prev.eventMs === "number"
+          ? Math.round((state.event.getTime() - prev.eventMs) / 60000)
+          : (state.event.getHours() * 60 + state.event.getMinutes()) - prev.eventMin;
         var mag = Math.abs(dt);
         timeMsg = mag < 1
           ? "at about the same time (" + fmtTime(state.event) + ")"
@@ -1961,7 +2270,11 @@
       try {
         var raw = window.localStorage.getItem(SAVED_KEY);
         var arr = raw ? JSON.parse(raw) : [];
-        return Array.isArray(arr) ? arr : [];
+        if (!Array.isArray(arr)) return [];
+        return arr.filter(function (p) {
+          return p && typeof p.name === "string" && p.name.trim() &&
+                 validCoords(p.lat, p.lon);
+        });
       } catch (e) { return []; } // private mode / storage disabled
     }
 
@@ -1987,7 +2300,8 @@
         load.addEventListener("click", function () {
           setStatus("Saved: " + p.name, "searched");
           hideAlert();
-          setLocation(p.lat, p.lon, p.name);
+          setLocation(p.lat, p.lon, p.name, "saved", null);
+          focusMain();
         });
 
         var remove = document.createElement("button");
@@ -2000,6 +2314,8 @@
           cur.splice(i, 1);
           persistSaved(cur);
           renderSaved();
+          var next = el.savedList.querySelector("button");
+          if (next) next.focus(); else el.saveBtn.focus();
         });
 
         li.appendChild(load);
@@ -2030,14 +2346,22 @@
     ============================================================ */
     var LEAFLET_CSS = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css";
     var LEAFLET_JS  = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js";
+    var LEAFLET_CSS_SRI = "sha384-c6Rcwz4e4CITMbu/NBmnNS8yN2sC3cUElMEMfP3vqqKFp7GOYaaBBCqmaWBjmkjb";
+    var LEAFLET_JS_SRI  = "sha384-NElt3Op+9NBMCYaef5HxeJmU4Xeard/Lku8ek6hoPTvYkQPh3zLIrJP7KiRocsxO";
 
     // Load Leaflet's CSS + JS once, then call cb. Nothing downloads until the
     // viewer actually opens the map.
     function ensureLeaflet(cb) {
       if (state.leaflet === 2 || window.L) { state.leaflet = 2; cb(); return; }
       if (state.leaflet === 1) {           // already loading — wait for it
-        var wait = setInterval(function () {
-          if (window.L) { clearInterval(wait); state.leaflet = 2; cb(); }
+        if (state.leafletWait) return;
+        state.leafletWait = setInterval(function () {
+          if (window.L) {
+            clearInterval(state.leafletWait);
+            state.leafletWait = null;
+            state.leaflet = 2;
+            cb();
+          }
         }, 100);
         return;
       }
@@ -2045,14 +2369,32 @@
       var link = document.createElement("link");
       link.rel = "stylesheet";
       link.href = LEAFLET_CSS;
+      link.integrity = LEAFLET_CSS_SRI;
+      link.crossOrigin = "anonymous";
       document.head.appendChild(link);
       var s = document.createElement("script");
       s.src = LEAFLET_JS;
-      s.onload = function () { state.leaflet = 2; cb(); };
+      s.integrity = LEAFLET_JS_SRI;
+      s.crossOrigin = "anonymous";
+      s.onload = function () {
+        if (state.leafletWait) {
+          clearInterval(state.leafletWait);
+          state.leafletWait = null;
+        }
+        state.leaflet = 2;
+        cb();
+      };
       s.onerror = function () {
+        if (state.leafletWait) {
+          clearInterval(state.leafletWait);
+          state.leafletWait = null;
+        }
         state.leaflet = 0;
-        setAlert("Couldn’t load the map library. The cloud figures above still " +
-                 "have everything the score uses.", true);
+        el.map.hidden = true;
+        el.mapToggle.setAttribute("aria-expanded", "false");
+        el.mapToggleText.textContent = "Show satellite cloud map";
+        setError("Couldn’t load the map library. The cloud figures above still " +
+                 "have everything the score uses.");
       };
       document.head.appendChild(s);
     }
@@ -2195,7 +2537,8 @@
     function onModeChange(e) {
       state.mode = e.target.value === "sunrise" ? "sunrise" : "sunset";
       state.modeExplicit = true; // viewer chose; stop auto-defaulting
-      state.lastSrMinute = null;
+      state.locationEpoch++;
+      state.lastAnnouncedPhase = null;
       if (state.lat != null && state.lon != null) {
         runPrediction(state.lat, state.lon); // re-fetch: horizon point differs
       }
@@ -2209,14 +2552,28 @@
     el.saveBtn.addEventListener("click", onSavePlace);
     el.mapToggle.addEventListener("click", onMapToggle);
     el.terrainSlider.addEventListener("input", onTerrainChange);
+    el.retryBtn.addEventListener("click", function () {
+      if (state.lat != null && state.lon != null) runPrediction(state.lat, state.lon);
+      else loadByIp();
+    });
     Array.prototype.forEach.call(
       document.querySelectorAll('input[name="mode"]'),
       function (r) { r.addEventListener("change", onModeChange); }
     );
 
-    // Refresh the countdown if the tab regains focus after being idle.
+    // Suspend the visual timer while hidden; recalculate immediately on return.
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden && state.event) updateCountdown();
+      if (document.hidden) {
+        if (state.countdownTimer) {
+          clearTimeout(state.countdownTimer);
+          state.countdownTimer = null;
+        }
+        return;
+      }
+      if (state.event && state.countdownActive) updateCountdown();
+    });
+    window.addEventListener("pageshow", function () {
+      if (state.event && state.countdownActive) updateCountdown();
     });
 
     onTerrainChange(); // initialise readout
