@@ -2,7 +2,7 @@
 
 **Branch:** `phase-3/science-model`
 **Base:** `fad6099` (`main` after Phase 2)
-**Status:** Implementation complete for the Phase 3 scope; not merged or deployed.
+**Status:** Merged in PR #7 and deployed. Retained as the Phase 3 historical record.
 **Scientific status:** Experimental heuristic. Not validated; no probability is claimed.
 
 ## What changed
@@ -63,6 +63,16 @@ presented as a probability.
 Manual local Chrome smoke test against live Open-Meteo: score 60/100 “Mixed
 colour potential”, evidence moderate (approximate IP), precipitation 0.2 mm,
 weather “rain”, total cloud 77 %, no console errors.
+
+## Deployment verification
+
+- PR #7 merged as `4cf852b16b9fe79bee67b73d0c228bdfd3ab4736`.
+- GitHub Actions deploy run `46337791158` completed successfully.
+- Pages `build_type: workflow`; HTTPS enforced.
+- Live page is <https://mgifford.github.io/sunclipse/>.
+- Live smoke test: no console errors; score 60/100 “Mixed colour potential”;
+  evidence moderate (approximate IP); precipitation 0.2 mm, weather “rain”,
+  total cloud 77%.
 
 ## Remaining scientific limitations
 

@@ -2,7 +2,7 @@
 
 **Branch:** `phase-2/location-scheduler`
 **Base:** `6b1157c` (`main` after Phase 1)
-**Status:** Implementation complete for the Phase 2 scope; not merged or deployed.
+**Status:** Merged in PR #6 and deployed. Retained as the Phase 2 historical record.
 
 ## What changed
 

@@ -2,7 +2,7 @@
 
 **Branch:** `phase-1/reliability`
 **Base commit:** `93a77d38eb3613f1c18ec0f6590dfb703e1b1b7f`
-**Status:** Implementation complete for the Phase 1 scope; not merged or deployed.
+**Status:** Merged in PR #4 and deployed. Retained as the Phase 1 historical record.
 **Scope:** critical correctness, small accessibility fixes, deterministic browser
 tests, CI and Pages deployment guardrails. Scientific model redesign is deferred
 to Phase 3.
