@@ -39,8 +39,8 @@ jobs:
       - name: Validate HTML
         run: npm run validate:html
 
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Check Chrome availability
+        run: google-chrome --version
 
       - name: Run browser regression tests
         run: npm run test:ci
