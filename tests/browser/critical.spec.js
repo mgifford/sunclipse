@@ -23,6 +23,8 @@ function forecastFixture(overrides = {}, baseMs = Date.now()) {
     cloud_cover_high: 100,
     relative_humidity_2m: 73,
     visibility: 19_700,
+    precipitation: 0,
+    weather_code: 3,
     ...overrides
   };
   return {
@@ -38,7 +40,9 @@ function forecastFixture(overrides = {}, baseMs = Date.now()) {
       cloud_cover_mid: fill(times, values.cloud_cover_mid),
       cloud_cover_high: fill(times, values.cloud_cover_high),
       relative_humidity_2m: fill(times, values.relative_humidity_2m),
-      visibility: fill(times, values.visibility)
+      visibility: fill(times, values.visibility),
+      precipitation: fill(times, values.precipitation),
+      weather_code: fill(times, values.weather_code)
     }
   };
 }
@@ -208,6 +212,34 @@ test("all-null weather shows insufficient data, not a fabricated score", async (
   await expect(page.locator("#score-badge")).toHaveText("Insufficient data");
   await expect(page.locator("#radial-number")).toHaveText("–");
   await expect(page.locator("#score-summary")).toContainText("essential cloud or visibility fields");
+});
+
+test("local obstruction soft-caps the v2 quality score", async ({ page }) => {
+  await mockIp(page);
+  await mockWeather(page, {
+    forecast: forecastFixture({
+      cloud_cover: 100,
+      cloud_cover_low: 100,
+      cloud_cover_mid: 0,
+      cloud_cover_high: 100,
+      relative_humidity_2m: 50,
+      visibility: 20_000
+    })
+  });
+
+  await load(page);
+  await expect(page.locator("#score-badge")).toContainText("Low");
+  const score = Number(await page.locator("#radial-number").textContent());
+  expect(score).toBeLessThan(45);
+});
+
+test("near-total cloud lowers evidence quality and names the uncertainty", async ({ page }) => {
+  await mockIp(page);
+  await mockWeather(page);
+
+  await load(page);
+  await expect(page.locator("#evidence-note")).toContainText("Evidence quality: lower");
+  await expect(page.locator("#evidence-note")).toContainText("optical thickness");
 });
 
 for (const field of ["relative_humidity_2m", "visibility"]) {
