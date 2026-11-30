@@ -216,6 +216,12 @@
     }
     .search-results button:hover { border-color: var(--accent-gold); }
     .search-msg { color: var(--text-muted); margin: 0.6rem 0 0; }
+    .location-detail {
+      color: var(--text-muted);
+      margin: 0.75rem 0 0;
+      font-size: 0.95rem;
+    }
+    #tz-warning { margin-top: 0.75rem; }
 
     button.btn-secondary {
       background: transparent;
@@ -446,6 +452,20 @@
     }
     .countdown-label { color: var(--text-muted); display: block; margin-top: 0.25rem; }
 
+    ol.outlook-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+    ol.outlook-list > li {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 1rem;
+      align-items: baseline;
+      padding: 0.6rem 0;
+      border-bottom: 1px solid var(--card-border);
+    }
+    ol.outlook-list > li:last-child { border-bottom: 0; }
+    .outlook-date { color: var(--text-muted); min-width: 9rem; }
+    .outlook-type { color: var(--text-strong); font-weight: 600; }
+    .outlook-bearing { color: var(--text-muted); margin-left: auto; }
+
     /* --- Section 3: terrain slider ----------------------------------- */
     .slider-row { display: grid; gap: 0.75rem; }
     label.slider-label { font-weight: 600; color: var(--text-strong); }
@@ -611,17 +631,30 @@
           aria-live="polite"
           aria-atomic="true">
           <span class="status-dot" id="status-dot" aria-hidden="true"></span>
-          <span id="status-text">Detecting your approximate location&hellip;</span>
+          <span id="status-text">Choose a location to begin</span>
         </p>
         <button type="button" class="btn" id="gps-btn">
           <span aria-hidden="true">📍</span>
-          <span>Use Precise GPS</span>
+          <span>Use my location</span>
+        </button>
+        <button type="button" class="btn btn-secondary" id="ip-btn">
+          <span aria-hidden="true">🌐</span>
+          <span>Use approximate location</span>
+        </button>
+        <button type="button" class="btn btn-secondary" id="change-location-btn" hidden>
+          <span>Change location</span>
         </button>
         <button type="button" class="btn btn-secondary" id="save-btn" hidden>
           <span aria-hidden="true">★</span>
           <span>Save this place</span>
         </button>
       </nav>
+
+      <p class="location-detail" id="location-detail" hidden aria-live="polite"></p>
+      <div class="alert is-error" id="tz-warning" hidden role="status" aria-live="polite">
+        <span id="tz-warning-text"></span>
+        <button type="button" class="btn btn-secondary" id="tz-change-btn">Choose another location</button>
+      </div>
 
       <section class="saved-places" id="saved-wrap" aria-labelledby="saved-heading" hidden>
         <h2 class="saved-heading" id="saved-heading">Saved places</h2>
@@ -671,7 +704,7 @@
 
       <!-- Global loading / error announcements -->
       <div id="app-alert" class="alert" role="status" aria-live="polite" aria-atomic="true">
-        <span id="alert-text">Loading atmospheric data&hellip;</span>
+        <span id="alert-text">Choose a location to see the next outlook.</span>
         <button type="button" class="btn btn-secondary" id="retry-btn" hidden>Retry</button>
       </div>
 
@@ -733,6 +766,16 @@
           <span class="countdown-label" id="countdown-label">until the next phase</span>
         </div>
         <p class="visually-hidden" id="countdown-sr" aria-live="polite" aria-atomic="true"></p>
+      </section>
+
+      <!-- ============ Next 72 hours ============ -->
+      <section class="card" id="outlook-section" aria-labelledby="outlook-heading" hidden>
+        <h2 id="outlook-heading">Next 72 hours</h2>
+        <p class="card-note" id="outlook-note">
+          Apparent-horizon times for both sunsights and sunclipses. Quality is
+          assessed for the selected event; the other rows are timing guidance.
+        </p>
+        <ol class="outlook-list" id="outlook-list"></ol>
       </section>
 
       <!-- ============ Also in the sky ============ -->
@@ -926,6 +969,12 @@
       statusDot:    document.getElementById("status-dot"),
       statusText:   document.getElementById("status-text"),
       gpsBtn:       document.getElementById("gps-btn"),
+      ipBtn:        document.getElementById("ip-btn"),
+      changeLocationBtn: document.getElementById("change-location-btn"),
+      locationDetail: document.getElementById("location-detail"),
+      tzWarning:    document.getElementById("tz-warning"),
+      tzWarningText: document.getElementById("tz-warning-text"),
+      tzChangeBtn:  document.getElementById("tz-change-btn"),
       locForm:      document.getElementById("loc-form"),
       locInput:     document.getElementById("loc-input"),
       locResults:   document.getElementById("loc-results"),
@@ -949,6 +998,9 @@
 
       timelineSection: document.getElementById("timeline-section"),
       timelineNote: document.getElementById("timeline-note"),
+      outlookSection: document.getElementById("outlook-section"),
+      outlookNote: document.getElementById("outlook-note"),
+      outlookList: document.getElementById("outlook-list"),
       skySection:  document.getElementById("sky-section"),
       skyMoon:     document.getElementById("sky-moon"),
       skyTwilight: document.getElementById("sky-twilight"),
@@ -1011,6 +1063,8 @@
       lastAnnouncedPhase: null,
       locationSource: null,
       locationAccuracy: null,
+      locationConfirmed: false,
+      deviceTimezone: null,
       locationEpoch: 0,   // increments on every deliberate location/mode change
       weatherRequestId: 0,
       activeController: null,
@@ -1019,6 +1073,12 @@
       advancing: false,
       dataStatus: "idle"  // idle | loading | ready | insufficient | error
     };
+
+    try {
+      state.deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+    } catch (e) {
+      state.deviceTimezone = null;
+    }
 
     function isSunrise() { return state.mode === "sunrise"; }
     // Fuller's coinages: "sunsight" for sunrise, "sunclipse" for sunset.
@@ -1119,6 +1179,93 @@
     function setStatus(text, kind) {
       el.statusText.textContent = text;
       el.statusDot.className = "status-dot" + (kind ? " " + kind : "");
+    }
+
+    var SOURCE_LABELS = {
+      ip: "Approximate IP",
+      browser: "Browser location",
+      search: "Place search",
+      saved: "Saved place",
+      unknown: "Selected location"
+    };
+
+    function updateLocationSummary() {
+      if (state.lat == null || state.lon == null) {
+        el.locationDetail.hidden = true;
+        el.changeLocationBtn.hidden = true;
+        el.saveBtn.hidden = true;
+        return;
+      }
+      var bits = [state.currentLabel || "Selected location"];
+      bits.push(SOURCE_LABELS[state.locationSource] || SOURCE_LABELS.unknown);
+      if (state.locationAccuracy != null) {
+        bits.push("accuracy about " + Math.round(state.locationAccuracy) + " m");
+      }
+      bits.push("location timezone: " + (state.tz || "loading…"));
+      if (state.deviceTimezone && state.tz && state.deviceTimezone !== state.tz) {
+        bits.push("device timezone: " + state.deviceTimezone);
+      }
+      el.locationDetail.textContent = bits.join(" · ");
+      el.locationDetail.hidden = false;
+      el.changeLocationBtn.hidden = false;
+      el.saveBtn.hidden = false;
+    }
+
+    function updateTimezoneWarning() {
+      var automatic = state.locationSource === "ip";
+      var mismatch = automatic && state.tz && state.deviceTimezone &&
+        state.tz !== state.deviceTimezone;
+      if (!mismatch) {
+        el.tzWarning.hidden = true;
+        return;
+      }
+      el.tzWarningText.textContent =
+        "Times are shown in " + state.tz + ", but your device is in " +
+        state.deviceTimezone + ". This approximate IP location may be wrong; " +
+        "choose another location if you are not watching from here.";
+      el.tzWarning.hidden = false;
+    }
+
+    function resetLocation() {
+      state.locationEpoch++;
+      if (state.activeController) {
+        state.activeController.abort();
+        state.activeController = null;
+      }
+      stopCountdown();
+      state.lat = null;
+      state.lon = null;
+      state.event = null;
+      state.bearing = null;
+      state.bearingCardinal = null;
+      state.currentLabel = null;
+      state.locationSource = null;
+      state.locationAccuracy = null;
+      state.locationConfirmed = false;
+      state.tz = null;
+      state.corridor = null;
+      state.elevation = null;
+      state.lastScore = null;
+      state.dataStatus = "idle";
+      state.advancing = false;
+      state.lastAnnouncedPhase = null;
+      el.scoreSection.hidden = true;
+      el.timelineSection.hidden = true;
+      el.outlookSection.hidden = true;
+      el.skySection.hidden = true;
+      el.dataSection.hidden = true;
+      el.sinceSection.hidden = true;
+      el.terrainSection.hidden = true;
+      el.mapSection.hidden = true;
+      el.locationDetail.hidden = true;
+      el.tzWarning.hidden = true;
+      el.changeLocationBtn.hidden = true;
+      el.saveBtn.hidden = true;
+      setStatus("Choose a location to begin", null);
+      setAlert("Choose a location to see the next outlook.", false);
+      el.locResults.innerHTML = "";
+      if (el.searchStatus) el.searchStatus.textContent = "";
+      el.gpsBtn.focus();
     }
 
     /* ============================================================
@@ -1509,6 +1656,74 @@
       return found[0] || null;
     }
 
+    function generateSolarEvents(lat, lon, startMs, hours) {
+      if (typeof SunCalc === "undefined") return [];
+      var end = startMs + hours * 3600000;
+      var found = [];
+      for (var i = 0; i < 4; i++) {
+        var T = SunCalc.getTimes(new Date(startMs + i * 86400000), lat, lon);
+        ["sunrise", "sunset"].forEach(function (type) {
+          var t = T[type];
+          if (t instanceof Date && !isNaN(t.getTime()) &&
+              t.getTime() >= startMs && t.getTime() <= end) {
+            found.push({
+              type: type,
+              time: t,
+              bearing: sunBearing(t, lat, lon)
+            });
+          }
+        });
+      }
+      var seen = {};
+      return found.filter(function (e) {
+        var key = e.type + ":" + Math.round(e.time.getTime() / 60000);
+        if (seen[key]) return false;
+        seen[key] = true;
+        return true;
+      }).sort(function (a, b) { return a.time.getTime() - b.time.getTime(); });
+    }
+
+    function renderOutlook() {
+      if (state.lat == null || state.lon == null || typeof SunCalc === "undefined") {
+        el.outlookSection.hidden = true;
+        return;
+      }
+      var events = generateSolarEvents(state.lat, state.lon, Date.now(), 72);
+      el.outlookList.innerHTML = "";
+      if (!events.length) {
+        el.outlookNote.textContent =
+          "No sunrise or sunset is expected at this location in the next 72 hours.";
+        el.outlookSection.hidden = false;
+        return;
+      }
+      el.outlookNote.textContent =
+        "Apparent-horizon times for both sunsights and sunclipses. Quality is " +
+        "assessed for the selected event; the other rows are timing guidance.";
+      events.forEach(function (event) {
+        var li = document.createElement("li");
+        var date = document.createElement("span");
+        date.className = "outlook-date";
+        date.textContent = fmtDate(event.time);
+        var time = document.createElement("span");
+        time.className = "tl-time";
+        time.textContent = fmtTime(event.time);
+        var type = document.createElement("span");
+        type.className = "outlook-type";
+        type.textContent = event.type === "sunrise"
+          ? "Sunsight (sunrise)" : "Sunclipse (sunset)";
+        var bearing = document.createElement("span");
+        bearing.className = "outlook-bearing";
+        bearing.textContent = Math.round(event.bearing) + "° " +
+          bearingToCardinal(event.bearing);
+        li.appendChild(date);
+        li.appendChild(time);
+        li.appendChild(type);
+        li.appendChild(bearing);
+        el.outlookList.appendChild(li);
+      });
+      el.outlookSection.hidden = false;
+    }
+
     function advanceToNextEvent() {
       if (state.advancing || state.lat == null) return;
       state.advancing = true;
@@ -1780,6 +1995,7 @@
         el.sinceSection.hidden = true;
         el.skySection.hidden = true;
         el.timelineSection.hidden = true;
+        el.outlookSection.hidden = true;
         stopCountdown();
         setError("No " + eventWord() + " occurs at this location right now " +
                  "(polar day or night), so a prediction cannot be made.");
@@ -1806,6 +2022,7 @@
       el.timelineSection.hidden = false;
       el.skySection.hidden = true;
       renderTimeline();
+      renderOutlook();
       startCountdown();
       setAlert("Loading atmospheric data for the next " + eventWord() + "…", false);
 
@@ -1875,6 +2092,7 @@
             renderInsufficient(m);
             renderData(m);
             renderTimeline();
+            renderOutlook();
             renderSky();
             el.sinceSection.hidden = true;
             setAlert("The forecast loaded, but essential cloud or visibility fields " +
@@ -1889,10 +2107,13 @@
             renderSummary(score, cat, m);
             renderData(m);
             renderTimeline();
+            renderOutlook();
             renderSky();
             renderSinceLast(recordVisit(lat, lon, score));
           }
           if (state.map) updateMap();
+          updateLocationSummary();
+          updateTimezoneWarning();
         })
         .catch(function (err) {
           if (err && err.name === "AbortError") return;
@@ -1961,7 +2182,9 @@
       state.locationSource = source || "unknown";
       state.locationAccuracy = (typeof accuracyMeters === "number" && isFinite(accuracyMeters))
         ? accuracyMeters : null;
-      el.saveBtn.hidden = false;
+      state.locationConfirmed = true;
+      updateLocationSummary();
+      el.tzWarning.hidden = true;
       if (!state.modeExplicit && typeof SunCalc !== "undefined") {
         state.mode = pickDefaultMode(lat, lon);
         syncModeRadios();
@@ -1991,7 +2214,7 @@
         });
     }
 
-    function loadByGps() {
+    function loadByGps(auto) {
       if (!("geolocation" in navigator)) {
         setAlert("This browser doesn’t support precise geolocation. " +
                  "Search for your town instead.", true);
@@ -2547,7 +2770,10 @@
     /* ============================================================
        Wire up & go
     ============================================================ */
-    el.gpsBtn.addEventListener("click", loadByGps);
+    el.gpsBtn.addEventListener("click", function () { loadByGps(false); });
+    el.ipBtn.addEventListener("click", loadByIp);
+    el.changeLocationBtn.addEventListener("click", resetLocation);
+    el.tzChangeBtn.addEventListener("click", resetLocation);
     el.locForm.addEventListener("submit", onSearchSubmit);
     el.saveBtn.addEventListener("click", onSavePlace);
     el.mapToggle.addEventListener("click", onMapToggle);
@@ -2576,9 +2802,22 @@
       if (state.event && state.countdownActive) updateCountdown();
     });
 
+    function initLocation() {
+      updateLocationSummary();
+      setStatus("Choose a location to begin", null);
+      if (navigator.permissions && navigator.permissions.query) {
+        navigator.permissions.query({ name: "geolocation" }).then(function (status) {
+          if (status.state === "granted") loadByGps(true);
+          else if (status.state === "denied") {
+            setStatus("Browser location is blocked — use approximate location or search", "error");
+          }
+        }).catch(function () {});
+      }
+    }
+
     onTerrainChange(); // initialise readout
     renderSaved();     // show any places saved in this browser
-    loadByIp();
+    initLocation();
   })();
   </script>
 </body>

@@ -43,11 +43,16 @@ check.
 
 Location accuracy depends on the device and browser. Phones with GPS can often
 provide a tight fix; desktop browsers usually fall back to Wi-Fi or network
-positioning and may be less precise. Sunclipse starts with an approximate
-IP-based location; choose **Use Precise GPS** to request the browser's location
-(HTTPS and permission required). If the browser cannot provide a reliable
-location, use the place search. Every time on the page is shown in the selected
-location's timezone, not your device's.
+positioning and may be less precise. Sunclipse asks you to choose:
+
+- **Use my location** — browser geolocation (HTTPS and permission required).
+- **Use approximate location** — an IP-derived city, clearly labelled.
+- **Search** — any town or place, with saved places for later.
+
+The location summary shows the source, approximate accuracy and location
+timezone. If an automatic approximate location is in a different timezone from
+your device, the app asks you to confirm it. Every time is shown in the
+*selected location's* timezone, not your device's.
 
 ## Why "sunsight" and "sunclipse"?
 
@@ -71,14 +76,16 @@ Read more: [Wikipedia](https://en.wikipedia.org/wiki/Buckminster_Fuller) ·
 - **Sunsight / sunclipse toggle** that defaults to whichever event is *next*
   (pre-dawn → sunsight, daytime → that evening's sunclipse, after dusk →
   tomorrow's sunsight).
-- **Three ways to set location:** approximate by IP, browser geolocation (GPS on
-  supported devices, often network-assisted on desktops), or a place search
-  (Open-Meteo geocoding). Save named places to your browser. Accuracy depends on
-  the device and the permission you grant.
+- **Explicit location choice:** browser geolocation (GPS on supported devices,
+  often network-assisted on desktops), approximate IP with consent, or a place
+  search (Open-Meteo geocoding). Save named places to your browser. Source,
+  accuracy and timezone are shown; a device/location timezone mismatch is
+  flagged for automatic IP locations.
 - **True sun direction:** shows the compass bearing where the Sun meets the
   horizon (it's only due E/W at the equinoxes) and samples cloud toward it.
-- **Viewing timeline** with a live countdown, and a terrain slider for how much
-  your local horizon is blocked by trees or hills.
+- **Viewing timeline** with a live countdown, a compact **next 72 hours** list of
+  sunsights and sunclipses, and a terrain slider for how much your local horizon
+  is blocked by trees or hills.
 - **"Since your last visit"** — how the Sun has shifted (time of day + left/
   right) since you last checked that spot, day over day.
 - **"Also in the sky"** — moon phase, moonrise/moonset, the twilight windows

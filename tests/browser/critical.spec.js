@@ -101,10 +101,82 @@ async function mockSearch(page, results) {
   );
 }
 
-async function load(page) {
+async function load(page, { chooseIp = true } = {}) {
   await page.goto("/");
+  if (chooseIp) await page.locator("#ip-btn").click();
   await expect(page.locator("#timeline-section")).toBeVisible();
 }
+
+test("does not request IP or geolocation until the user chooses a location", async ({ page }) => {
+  let ipRequests = 0;
+  await page.route("**/ipapi.co/**", (route) => {
+    ipRequests++;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify({ latitude: 13.7563, longitude: 100.5018, city: "Bangkok" })
+    });
+  });
+  await mockWeather(page);
+  await page.goto("/");
+
+  await expect(page.locator("#status-text")).toContainText("Choose a location");
+  await expect(page.locator("#timeline-section")).toBeHidden();
+  expect(ipRequests).toBe(0);
+
+  await page.locator("#ip-btn").click();
+  await expect(page.locator("#timeline-section")).toBeVisible();
+  expect(ipRequests).toBe(1);
+  await expect(page.locator("#location-detail")).toContainText("Approximate IP");
+  await expect(page.locator("#location-detail")).toContainText("Asia/Bangkok");
+});
+
+test("uses an already-granted browser location and shows accuracy", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"], { origin: "http://127.0.0.1:4173" });
+  const client = await context.newCDPSession(page);
+  await client.send("Emulation.setGeolocationOverride", {
+    latitude: 13.7563,
+    longitude: 100.5018,
+    accuracy: 120
+  });
+  await mockWeather(page);
+
+  await page.goto("/");
+  await expect(page.locator("#status-text")).toContainText("Browser location");
+  await expect(page.locator("#status-text")).toContainText("120 m");
+  await expect(page.locator("#location-detail")).toContainText("Browser location");
+  await expect(page.locator("#timeline-section")).toBeVisible();
+});
+
+test("shows a 72-hour outlook with both event types", async ({ page }) => {
+  await mockIp(page);
+  await mockWeather(page);
+  await load(page);
+
+  await expect(page.locator("#outlook-section")).toBeVisible();
+  await expect(page.locator("#outlook-list li")).not.toHaveCount(0);
+  await expect(page.locator("#outlook-list")).toContainText("Sunsight (sunrise)");
+  await expect(page.locator("#outlook-list")).toContainText("Sunclipse (sunset)");
+});
+
+test.describe("timezone mismatch", () => {
+  test.use({ timezoneId: "America/Toronto" });
+
+  test("warns when an IP-derived location is in another timezone", async ({ page }) => {
+    await mockIp(page);
+    await mockWeather(page);
+    await load(page);
+
+    await expect(page.locator("#tz-warning")).toBeVisible();
+    await expect(page.locator("#tz-warning-text")).toContainText("Asia/Bangkok");
+    await expect(page.locator("#tz-warning-text")).toContainText("America/Toronto");
+
+    await page.locator("#tz-change-btn").click();
+    await expect(page.locator("#timeline-section")).toBeHidden();
+    await expect(page.locator("#status-text")).toContainText("Choose a location");
+  });
+});
 
 test("default page has no axe violations or uncaught errors", async ({ page }) => {
   const errors = [];
@@ -299,6 +371,7 @@ test("a delayed IP response cannot replace a saved-place selection", async ({ pa
 
   await page.goto("/");
   await expect(page.locator("#saved-wrap")).toBeVisible();
+  await page.locator("#ip-btn").click();
   await page.getByRole("button", { name: "Ottawa, Ontario, Canada", exact: true }).click();
   await expect(page.locator("#status-text")).toContainText("Saved: Ottawa");
   await page.waitForTimeout(2300);
