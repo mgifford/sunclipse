@@ -1,9 +1,12 @@
 name: Deploy to GitHub Pages
 
-# Builds the site by injecting the CARTO_API secret into index.html, then
-# publishes to GitHub Pages. NOTE: the injected key is public in the served
-# page — protect it by restricting the CARTO key to this site's domain in the
-# CARTO dashboard. The secret only keeps the literal out of the git history.
+# Publishes the static app to GitHub Pages. The repository owner must set
+# Settings -> Pages -> Source to "GitHub Actions" for this workflow to be the
+# live source; otherwise the legacy branch build remains authoritative.
+#
+# The optional CARTO key is public in the served page. Restrict it to this
+# site's domain in the CARTO dashboard; the secret only keeps the literal out of
+# the git history.
 
 on:
   push:
@@ -15,28 +18,66 @@ permissions:
   pages: write
   id-token: write
 
-# One deployment at a time; let an in-progress run finish.
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate HTML
+        run: npm run validate:html
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser regression tests
+        run: npm run test:ci
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
 
       - name: Assemble site and inject CARTO key
         env:
           CARTO_API: ${{ secrets.CARTO_API }}
         run: |
+          set -euo pipefail
+          rm -rf _site
           mkdir -p _site
-          # Only index.html is needed on Pages. Substitute the placeholder with
-          # the secret using a Perl one-liner (handles keys with & or / safely).
-          KEY="$CARTO_API" perl -pe 's/__CARTO_API_KEY__/$ENV{KEY}/g' index.html > _site/index.html
-          if [ -z "$CARTO_API" ]; then
-            echo "::warning::CARTO_API secret is empty — the map will fall back to keyless Esri imagery."
-          fi
+          cp index.html _site/index.html
+          cp -r vendor _site/vendor
+          if [ -d src ]; then cp -r src _site/src; fi
+
+          # JSON-escape the key and neutralise a closing script tag. The key is
+          # public, but this keeps a malformed secret from breaking the page.
+          node - <<'NODE'
+          const fs = require('fs');
+          const file = '_site/index.html';
+          const key = process.env.CARTO_API || '';
+          const encoded = JSON.stringify(key).slice(1, -1).replace(/<\//g, '<\\/');
+          const html = fs.readFileSync(file, 'utf8');
+          fs.writeFileSync(file, html.replace(/__CARTO_API_KEY__/g, encoded));
+          if (!key) {
+            console.log('::warning::CARTO_API secret is empty; the map will fall back to keyless Esri imagery.');
+          }
+          NODE
 
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -51,3 +92,13 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Smoke-test the deployed page
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          curl -fsS "$PAGE_URL" -o /tmp/sunclipse.html
+          grep -q 'Sunclipse' /tmp/sunclipse.html
+          grep -q 'vendor/suncalc.js' /tmp/sunclipse.html
+          echo "Deployed page smoke test passed: $PAGE_URL"

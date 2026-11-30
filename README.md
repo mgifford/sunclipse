@@ -104,9 +104,10 @@ Missing optional data may be omitted and the remaining weights renormalized;
 missing cloud data is a known reliability limitation, so treat a score as
 provisional when the inputs are incomplete.
 
-Bands: 90–100 *Vivid Burn Expected* · 70–89 *High Quality* · 45–69 *Moderate* ·
-0–44 *Low / Obscured (Skip)*. These are planning heuristics, not a calibrated
-probability; the model is being reviewed against observations.
+Bands: 90–100 *High colour potential (provisional)* · 70–89 *Good colour
+potential (provisional)* · 45–69 *Mixed colour potential* · 0–44 *Low / obscured
+(provisional)*. These are planning heuristics, not a calibrated probability; the
+model is being reviewed against observations.
 
 ## Data sources (all free, no API key)
 
@@ -128,7 +129,8 @@ Designed for WCAG 2.2 AA: high-contrast dark theme (≥4.5:1), visible
 prediction regions, and `aria-describedby` on the data cards. Coined words are
 always paired with the familiar ones, and the satellite map is an *optional
 visual extra* — the text cloud figures remain the accessible source of truth.
-The optional map uses Leaflet's own smaller controls. Accessibility is checked
+The optional map uses Leaflet's own controls; its zoom buttons are enlarged to
+44 px. Accessibility is checked
 with automated tools and keyboard review; dynamic states are still being audited,
 and automated checks alone are not a claim of full compliance.
 
@@ -142,23 +144,35 @@ improvement.)
 
 ## Deploy
 
-It's one static file. Upload `index.html` to any web host and open it.
+It is a static site: `index.html` plus the vendored `vendor/suncalc.js`. Upload
+those files to any web host, keeping the `vendor/` directory next to
+`index.html`.
 
-- Serve it over **HTTPS** — the precise-GPS button needs a secure origin.
+- Serve it over **HTTPS** — browser location needs a secure origin.
 - No server-side code, database, build step, or API key. Works at the site root
   or any subfolder.
+- SunCalc is vendored locally, so solar calculations do not depend on a CDN.
 
-To drop the SunCalc CDN dependency, save `suncalc.js` next to `index.html` and
-change the `<script src="…">` tag to `src="suncalc.js"`.
+### Development and tests
+
+```sh
+npm ci
+npm test              # Playwright browser regression tests
+npm run validate:html # HTML validation
+```
+
+The tests mock the weather, geocoding and IP APIs. They do not call live
+services. On a workstation with Google Chrome installed, Playwright uses that
+Chrome channel; CI installs its own Chromium.
 
 ### Optional: CARTO basemap key
 
 The satellite map works with **no key** (keyless Esri imagery). To use CARTO's
-basemap instead, the repo includes a GitHub Actions workflow
-(`.github/workflows/deploy.yml`) that injects a `CARTO_API` repository secret
-into `index.html` at deploy time; without the secret it falls back to Esri. To
-enable it: add the secret under **Settings → Secrets and variables → Actions**,
-set **Settings → Pages → Source** to **GitHub Actions**, and push.
+basemap instead, add a `CARTO_API` repository secret; the GitHub Actions
+workflow injects it at deploy time and falls back to Esri when it is absent.
+Set **Settings → Pages → Source** to **GitHub Actions** so the workflow is the
+live source, and push to `main`. The workflow runs HTML validation and the
+browser regression tests before it publishes, then smoke-tests the deployed URL.
 
 ⚠️ The key is **public** in the served page — a browser map can't hide it.
 Restrict the CARTO key to your site's domain in the CARTO dashboard; the secret
