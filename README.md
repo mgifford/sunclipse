@@ -97,19 +97,26 @@ Read more: [Wikipedia](https://en.wikipedia.org/wiki/Buckminster_Fuller) ·
 
 ## How the prediction works
 
-At the hour of the next event, five factors are scored and weighted:
+The current experimental model separates three things:
 
-| Factor | Weight | What it looks for |
-| --- | --- | --- |
-| Sunward-horizon low cloud | 35% | A clear horizon toward the Sun — sampled along a 50/100/150 km corridor, far end weighted most |
-| Overhead cloud canvas | 30% | Partial mid/high cloud (best 30–70%) to catch and reflect colour |
-| Altitude mix | 10% | High cirrus + mid altocumulus reward; heavy local low cloud penalises |
-| Atmospheric clarity | 10% | Drier air (<65% RH) and long visibility (>10 km) |
-| Aerosol / smoke | 15% | Thin–moderate aerosol deepens the colour; heavy smoke dulls it |
+- **Total cloud** is the primary coverage value. The old mid/high layer average
+  has been removed; layer percentages are shown as a vertical profile, not added
+  together.
+- **Illumination potential** looks at whether high or mid cloud is present to
+  catch light.
+- **Colour potential** combines a clear sunward horizon, high-cloud presence and
+  a small haze qualifier. AOD is a minor modifier, not a 15 % “sweet spot”.
+- **Observer visibility** uses local low cloud, mid cloud, horizontal
+  visibility, precipitation and weather code. It applies a soft cap: a blocked
+  local view cannot be rescued by a clear distant horizon.
+- **Evidence quality** is separate from the score. Near-total cloud, missing
+  aerosol or weather fields, an approximate IP location and coarse accuracy
+  lower the evidence quality and are listed as reasons.
 
-Missing optional data may be omitted and the remaining weights renormalized;
-missing cloud data is a known reliability limitation, so treat a score as
-provisional when the inputs are incomplete.
+Missing essential cloud/humidity/visibility data produces **“Insufficient
+data”** rather than a score. Aerosol and precipitation/weather-code fields are
+optional qualifiers. The old additive model is retained in code for offline
+comparison as `computeScoreV1`; it is not used for the headline result.
 
 Bands: 90–100 *High colour potential (provisional)* · 70–89 *Good colour
 potential (provisional)* · 45–69 *Mixed colour potential* · 0–44 *Low / obscured
@@ -120,8 +127,8 @@ model is being reviewed against observations.
 
 - **Solar & lunar times/positions:** [SunCalc](https://github.com/mourner/suncalc)
   (client-side).
-- **Cloud, humidity, visibility, elevation, timezone:**
-  [Open-Meteo](https://open-meteo.com/) forecast + geocoding APIs.
+- **Cloud, humidity, visibility, precipitation, weather code, elevation,
+  timezone:** [Open-Meteo](https://open-meteo.com/) forecast + geocoding APIs.
 - **Aerosol optical depth:** Open-Meteo Air Quality API.
 - **Satellite cloud overlay (optional map):**
   [RainViewer](https://www.rainviewer.com/) over a

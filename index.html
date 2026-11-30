@@ -739,6 +739,7 @@
             <p class="summary-text" id="score-summary" aria-live="polite" aria-atomic="true">
               We&rsquo;ll summarise the outlook here once the forecast loads.
             </p>
+            <p class="card-note" id="evidence-note" aria-live="polite"></p>
           </div>
         </div>
       </section>
@@ -828,8 +829,9 @@
           <div class="data-card" role="group" aria-labelledby="wc-title" aria-describedby="wc-desc">
             <h3 id="wc-title">Horizon</h3>
             <p class="card-note" id="wc-desc">
-              Low cloud roughly 150&nbsp;km toward the sun, where its light enters
-              the scene. Clear here lets colour through.
+              Low cloud sampled along a heuristic corridor toward the Sun. Clear
+              here may let more light through; the forecast grid cannot resolve
+              the local horizon.
             </p>
             <dl>
               <div class="metric"><dt>Sun direction</dt><dd id="m-direction">–</dd></div>
@@ -845,8 +847,8 @@
               colour. A partial canvas paints the best skies.
             </p>
             <dl>
-              <div class="metric"><dt>Mid cloud (2&ndash;6&nbsp;km)</dt><dd id="m-mid">–</dd></div>
-              <div class="metric"><dt>High cloud (&gt;6&nbsp;km)</dt><dd id="m-high">–</dd></div>
+              <div class="metric"><dt>Mid cloud (3&ndash;8&nbsp;km)</dt><dd id="m-mid">–</dd></div>
+              <div class="metric"><dt>High cloud (&gt;8&nbsp;km)</dt><dd id="m-high">–</dd></div>
               <div class="metric"><dt>Total cover</dt><dd id="m-total">–</dd></div>
               <div class="metric"><dt>Local low cloud</dt><dd id="m-low">–</dd></div>
             </dl>
@@ -860,14 +862,17 @@
             <dl>
               <div class="metric"><dt>Relative humidity</dt><dd id="m-humidity">–</dd></div>
               <div class="metric"><dt>Visibility</dt><dd id="m-visibility">–</dd></div>
+              <div class="metric"><dt>Precipitation</dt><dd id="m-precip">–</dd></div>
+              <div class="metric"><dt>Weather</dt><dd id="m-weather">–</dd></div>
             </dl>
           </div>
 
           <div class="data-card" role="group" aria-labelledby="ae-title" aria-describedby="ae-desc">
             <h3 id="ae-title">Aerosol &amp; Smoke</h3>
             <p class="card-note" id="ae-desc">
-              Aerosol optical depth (haze and wildfire smoke). A little deepens the
-              colour; a lot dulls the sky to grey.
+              Aerosol optical depth (haze and wildfire smoke). It may affect
+              colour, but it is a coarse column-integrated value and cannot
+              confirm what the sky will look like.
             </p>
             <dl>
               <div class="metric"><dt>Aerosol depth (AOD)</dt><dd id="m-aod">–</dd></div>
@@ -963,7 +968,8 @@
     /* ============================================================
        Constants & element handles
     ============================================================ */
-    var WEIGHTS = { horizon: 0.35, canvas: 0.30, altitude: 0.10, clarity: 0.10, aerosol: 0.15 };
+    var V1_WEIGHTS = { horizon: 0.35, canvas: 0.30, altitude: 0.10, clarity: 0.10, aerosol: 0.15 };
+    var SCORE_MODEL_VERSION = "v2-experimental";
 
     var el = {
       statusDot:    document.getElementById("status-dot"),
@@ -995,6 +1001,7 @@
       radialTitle:  document.getElementById("radial-title"),
       scoreBadge:   document.getElementById("score-badge"),
       scoreSummary: document.getElementById("score-summary"),
+      evidenceNote: document.getElementById("evidence-note"),
 
       timelineSection: document.getElementById("timeline-section"),
       timelineNote: document.getElementById("timeline-note"),
@@ -1032,6 +1039,8 @@
       mLow:       document.getElementById("m-low"),
       mHumidity:  document.getElementById("m-humidity"),
       mVisibility:document.getElementById("m-visibility"),
+      mPrecip:    document.getElementById("m-precip"),
+      mWeather:   document.getElementById("m-weather"),
       mAod:       document.getElementById("m-aod"),
       mAerosolLabel: document.getElementById("m-aerosol-label")
     };
@@ -1049,7 +1058,8 @@
       bearingCardinal: null, // e.g. "WSW"
       currentLabel: null, // human label for the current location, if known
       corridor: null,     // [{dist, low}] samples toward the sun
-      lastScore: null,    // most recent computed score
+      lastScore: null,    // most recent v2 score
+      lastScoreV1: null,  // retained v1 score for comparison
       elevation: null,    // ground elevation (m) from the forecast
       tz: null,           // IANA timezone of the location (for display)
       tzOffsetSec: 0,     // location's UTC offset (s) for hour matching
@@ -1246,6 +1256,7 @@
       state.corridor = null;
       state.elevation = null;
       state.lastScore = null;
+      state.lastScoreV1 = null;
       state.dataStatus = "idle";
       state.advancing = false;
       state.lastAnnouncedPhase = null;
@@ -1346,9 +1357,9 @@
       return { label: "Low / obscured (provisional)", cls: "low" };
     }
 
-    // Weighted average of the factors that have data; a missing factor (e.g. no
-    // aerosol reading) drops out and the remaining weights are renormalized.
-    function computeScore(m) {
+    // Version 1, retained for offline comparison only. This is the old additive
+    // model; it must not be used for the headline result.
+    function computeScoreV1(m) {
       // Essential inputs: without these, do not invent a score. Aerosol is
       // optional and is the only factor that may drop out.
       if (!validPct(m.horizonLow) || !validPct(m.mid) || !validPct(m.high) ||
@@ -1357,11 +1368,11 @@
         return null;
       }
       var factors = [
-        { w: WEIGHTS.horizon,  v: scoreHorizon(m.horizonLow) },
-        { w: WEIGHTS.canvas,   v: scoreCanvas(m.mid, m.high) },
-        { w: WEIGHTS.altitude, v: scoreAltitude(m.mid, m.high, m.localLow) },
-        { w: WEIGHTS.clarity,  v: scoreClarity(m.humidity, m.visibilityKm) },
-        { w: WEIGHTS.aerosol,  v: scoreAerosol(m.aod) }
+        { w: V1_WEIGHTS.horizon,  v: scoreHorizon(m.horizonLow) },
+        { w: V1_WEIGHTS.canvas,   v: scoreCanvas(m.mid, m.high) },
+        { w: V1_WEIGHTS.altitude, v: scoreAltitude(m.mid, m.high, m.localLow) },
+        { w: V1_WEIGHTS.clarity,  v: scoreClarity(m.humidity, m.visibilityKm) },
+        { w: V1_WEIGHTS.aerosol,  v: scoreAerosol(m.aod) }
       ];
       var acc = 0, wSum = 0;
       factors.forEach(function (f) {
@@ -1370,10 +1381,105 @@
       return wSum > 0 ? Math.round(clamp(acc / wSum, 0, 1) * 100) : null;
     }
 
+    // Version 2: total cloud is primary; illumination, colour potential and
+    // observer visibility are separate. Visibility soft-caps the result; total
+    // cloud lowers the ceiling only when it is near-overcast. This remains a
+    // heuristic, not a validated probability.
+    function assessSky(m) {
+      if (!validPct(m.total) || !validPct(m.horizonLow) ||
+          !validPct(m.mid) || !validPct(m.high) ||
+          !validPct(m.localLow) || !validPct(m.humidity) ||
+          !validNumber(m.visibilityKm) || m.visibilityKm < 0) {
+        return null;
+      }
+
+      var highCanvas = clamp(m.high / 60, 0, 1);
+      var midPresence = clamp(m.mid / 60, 0, 1);
+      var localClear = 1 - clamp(m.localLow / 100, 0, 1);
+      var vis = clamp(m.visibilityKm / 20, 0, 1);
+      var horizonClear = scoreHorizon(m.horizonLow);
+
+      var aod = validNumber(m.aod) ? m.aod : null;
+      var aerosol = 1;
+      if (aod !== null) {
+        if (aod > 0.35) aerosol = clamp(1 - (aod - 0.35) / 1.0, 0.55, 1);
+        else if (aod < 0.05) aerosol = 0.9; // clean air: no colour bonus
+      }
+
+      var precip = validNumber(m.precipitation) ? m.precipitation : null;
+      var precipFactor = precip === null ? 1 : (precip <= 0 ? 1 : clamp(1 - precip / 2, 0.2, 1));
+      var code = validNumber(m.weatherCode) ? m.weatherCode : null;
+      var fogFactor = (code === 45 || code === 48) ? 0.45 : 1;
+      var stormFactor = (code !== null && code >= 95) ? 0.5 : 1;
+      var midObstruction = 1 - 0.35 * clamp(m.mid / 100, 0, 1);
+
+      var illumination = clamp(0.15 + 0.55 * highCanvas + 0.20 * midPresence, 0, 1);
+      var colour = clamp(0.55 * horizonClear + 0.30 * highCanvas + 0.15 * aerosol, 0, 1);
+      var visibility = clamp(localClear * midObstruction *
+        (0.35 + 0.65 * vis) * precipFactor * fogFactor * stormFactor, 0, 1);
+
+      var potential = clamp(0.55 * illumination + 0.45 * colour, 0, 1);
+      // A soft cap, not a hard zero: buildings/low cloud can hide the disc while
+      // leaving some illuminated cloud visible.
+      var capped = Math.min(potential, 0.20 + 0.80 * visibility);
+      var totalFactor = m.total >= 95
+        ? 0.85
+        : (m.total > 80 ? 1 - 0.10 * ((m.total - 80) / 15) : 1);
+      var score = Math.round(clamp(capped * totalFactor, 0, 1) * 100);
+
+      var reasons = [];
+      var evidenceQuality = "moderate";
+      if (m.total >= 95) {
+        evidenceQuality = "lower";
+        reasons.push("near-total total cloud; cloud optical thickness is unknown");
+      } else if (m.total >= 80) {
+        reasons.push("extensive total cloud");
+      }
+      if (aod === null) reasons.push("aerosol data unavailable");
+      if (m.precipitation === null || m.weatherCode === null) {
+        reasons.push("precipitation or weather-code data missing");
+      }
+      if (state.locationSource === "ip") reasons.push("approximate IP location");
+      if (state.locationAccuracy != null && state.locationAccuracy > 3000) {
+        evidenceQuality = "lower";
+        reasons.push("coarse location accuracy");
+      }
+      if (state.corridor && state.corridor.some(function (s) { return s.low === null; })) {
+        reasons.push("some horizon samples missing");
+      }
+      if (!reasons.length) {
+        reasons.push("heuristic cloud-cover model; optical thickness unavailable");
+      }
+
+      return {
+        version: SCORE_MODEL_VERSION,
+        score: score,
+        band: categoryFor(score),
+        illumination: illumination,
+        colour: colour,
+        visibility: visibility,
+        evidenceQuality: evidenceQuality,
+        evidenceReasons: reasons,
+        v1: computeScoreV1(m)
+      };
+    }
+
+    function weatherCodeLabel(code) {
+      if (!validNumber(code)) return "n/a";
+      if (code === 0) return "clear";
+      if (code <= 3) return "cloudy";
+      if (code === 45 || code === 48) return "fog";
+      if (code >= 51 && code <= 67) return "rain";
+      if (code >= 71 && code <= 77) return "snow";
+      if (code >= 80 && code <= 82) return "showers";
+      if (code >= 95) return "thunderstorm";
+      return "code " + code;
+    }
+
     /* ============================================================
        Rendering
     ============================================================ */
-    function renderScore(score, cat) {
+    function renderScore(score, cat, assessment) {
       el.scoreSection.hidden = false;
 
       var offset = RADIAL_CIRCUMFERENCE * (1 - score / 100);
@@ -1390,6 +1496,15 @@
 
       el.scoreBadge.textContent = cat.label;
       el.scoreBadge.className = "badge " + cat.cls;
+
+      if (assessment) {
+        el.evidenceNote.hidden = false;
+        el.evidenceNote.textContent = "Evidence quality: " +
+          assessment.evidenceQuality + " — " +
+          assessment.evidenceReasons.slice(0, 3).join("; ") + ".";
+      } else {
+        el.evidenceNote.hidden = true;
+      }
     }
 
     function renderInsufficient(m) {
@@ -1405,6 +1520,7 @@
         "The forecast loaded, but essential cloud or visibility fields are missing, " +
         "so no score can be calculated. The timeline and direction are still shown.";
       el.dataSection.hidden = false;
+      el.evidenceNote.hidden = true;
       renderData(m);
     }
 
@@ -1423,7 +1539,7 @@
       } else {
         s = "A low-quality outlook (" + score + "/100). " +
             (m.horizonLow > 60 ? "Heavy cloud on the " + horizonWord() + " horizon will likely block the light. "
-             : (m.mid + m.high) / 2 > 85 ? "The sky is overcast, hiding the sun. "
+             : m.total > 85 ? "The sky is mostly overcast, hiding the sun. "
              : "There is little cloud to catch any colour. ") +
             "Treat this as a low-probability maybe.";
       }
@@ -1459,6 +1575,9 @@
       el.mVisibility.textContent =
         (m.visibilityKm !== null && !isNaN(m.visibilityKm))
           ? m.visibilityKm.toFixed(1) + " km" : "n/a";
+      el.mPrecip.textContent = validNumber(m.precipitation)
+        ? m.precipitation.toFixed(1) + " mm" : "n/a";
+      el.mWeather.textContent = weatherCodeLabel(m.weatherCode);
 
       var aLabel = aerosolLabel(m.aod);
       el.mAod.textContent = (m.aod !== null && m.aod !== undefined && !isNaN(m.aod))
@@ -1914,7 +2033,8 @@
       // timezone=auto so the response carries the LOCATION's timezone + offset;
       // times are then shown in the place's local time, not the viewer's.
       var params = "hourly=cloud_cover,cloud_cover_low,cloud_cover_mid," +
-                   "cloud_cover_high,relative_humidity_2m,visibility" +
+                   "cloud_cover_high,relative_humidity_2m,visibility," +
+                   "precipitation,weather_code" +
                    "&forecast_days=2&timezone=auto&timeformat=unixtime";
       var mainUrl = "https://api.open-meteo.com/v1/forecast?latitude=" +
                     lat + "&longitude=" + lon + "&" + params;
@@ -2007,6 +2127,7 @@
       state.tz = null;
       state.elevation = null;
       state.corridor = null;
+      state.lastScoreV1 = null;
       state.dataStatus = "loading";
       state.lastAnnouncedPhase = null;
 
@@ -2078,11 +2199,15 @@
             total:        num(main.hourly.cloud_cover, idx),
             humidity:     num(main.hourly.relative_humidity_2m, idx),
             visibilityKm: metersToKm(num(main.hourly.visibility, idx)),
+            precipitation: num(main.hourly.precipitation, idx),
+            weatherCode:   num(main.hourly.weather_code, idx),
             aod:          aod
           };
 
           if (stale()) return;
-          var score = computeScore(m);
+          var assessment = assessSky(m);
+          var score = assessment ? assessment.score : null;
+          state.lastScoreV1 = assessment ? assessment.v1 : null;
           el.terrainSection.hidden = false;
           el.mapSection.hidden = false;
 
@@ -2101,9 +2226,9 @@
           } else {
             state.dataStatus = "ready";
             state.lastScore = score;
-            var cat = categoryFor(score);
+            var cat = assessment.band;
             hideAlert();
-            renderScore(score, cat);
+            renderScore(score, cat, assessment);
             renderSummary(score, cat, m);
             renderData(m);
             renderTimeline();
