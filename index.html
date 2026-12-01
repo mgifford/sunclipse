@@ -548,6 +548,18 @@
 
     .card-note { color: var(--text-muted); font-size: 0.9rem; margin: 0.75rem 0 0; }
 
+    /* --- Where to look / landmark guidance --------------------------- */
+    #where-section .btn { margin-top: 1rem; }
+    #where-section h3 { font-size: 1rem; margin: 1rem 0 0; }
+    .landmark-list {
+      margin: 0.75rem 0 0;
+      padding-left: 1.25rem;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+    .landmark-list li { margin: 0.3rem 0; }
+    .view-map { height: 26rem; }
+
     /* --- Satellite cloud map ----------------------------------------- */
     .cloud-map {
       height: 24rem;
@@ -743,6 +755,43 @@
             <p class="card-note" id="evidence-note" aria-live="polite"></p>
           </div>
         </div>
+      </section>
+
+      <!-- ============ Where to look (compass first, landmarks optional) ==== -->
+      <section class="card" id="where-section" aria-labelledby="where-heading" hidden>
+        <h2 id="where-heading">Where to look</h2>
+        <p class="summary-text" id="where-primary">Look toward the Sun.</p>
+        <p class="card-note" id="where-accuracy"></p>
+        <p class="card-note" id="where-detail"></p>
+        <p class="card-note" id="where-obstruction"></p>
+        <p class="card-note" id="where-terrain"></p>
+        <p class="visually-hidden" id="where-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <p class="card-note" id="where-data"></p>
+        <p class="card-note" id="where-privacy">
+          Landmark lookup is an optional enhancement. It sends this point, rounded,
+          to the OpenStreetMap Overpass API and Open-Meteo&rsquo;s elevation service.
+          If either is unavailable, the compass bearing still works. The colour
+          potential score above is about cloud and light; this guidance is
+          separate. Building geometry is cached in this browser for up to seven
+          days and surface elevation for up to 30 days; clearing site data removes
+          both.
+        </p>
+
+        <button type="button" class="btn btn-secondary" id="view-map-toggle"
+                aria-expanded="false" aria-controls="view-map">
+          Show viewing-direction map
+        </button>
+
+        <h3 id="view-map-heading" hidden>Viewing direction as text</h3>
+        <ul class="landmark-list" id="view-map-text" hidden></ul>
+        <section id="view-map" class="cloud-map view-map"
+                 aria-labelledby="view-map-heading" aria-describedby="view-map-help"
+                 tabindex="0" hidden></section>
+        <p class="card-note" id="view-map-help" hidden>
+          Optional map. The text list above is the accessible equivalent. Map
+          data &copy; OpenStreetMap contributors. Tiles load only when this map is
+          opened.
+        </p>
       </section>
 
       <!-- ============ Since your last visit ============ -->
@@ -960,6 +1009,12 @@
         Named for Buckminster Fuller&rsquo;s <em>sunsight</em> and <em>sunclipse</em>.
         Open source at <a href="https://github.com/mgifford/sunclipse">github.com/mgifford/sunclipse</a>.
       </p>
+      <p>
+        Optional landmark guidance uses <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
+        contributors (ODbL) and surface elevation from Copernicus DEM via
+        <a href="https://open-meteo.com/">Open-Meteo</a>. It is mapped data, not a
+        guarantee of what you will see.
+      </p>
     </div>
   </footer>
 
@@ -1004,6 +1059,20 @@
       scoreBadge:   document.getElementById("score-badge"),
       scoreSummary: document.getElementById("score-summary"),
       evidenceNote: document.getElementById("evidence-note"),
+
+      whereSection: document.getElementById("where-section"),
+      wherePrimary: document.getElementById("where-primary"),
+      whereAccuracy: document.getElementById("where-accuracy"),
+      whereDetail: document.getElementById("where-detail"),
+      whereObstruction: document.getElementById("where-obstruction"),
+      whereTerrain: document.getElementById("where-terrain"),
+      whereStatus: document.getElementById("where-status"),
+      whereData: document.getElementById("where-data"),
+      viewMapToggle: document.getElementById("view-map-toggle"),
+      viewMapHeading: document.getElementById("view-map-heading"),
+      viewMapText: document.getElementById("view-map-text"),
+      viewMap: document.getElementById("view-map"),
+      viewMapHelp: document.getElementById("view-map-help"),
 
       timelineSection: document.getElementById("timeline-section"),
       timelineNote: document.getElementById("timeline-note"),
@@ -1067,6 +1136,17 @@
       tzOffsetSec: 0,     // location's UTC offset (s) for hour matching
       map: null,          // Leaflet map instance (lazy)
       mapLayers: {},      // observer marker, sun line, cloud overlay
+      viewMap: null,      // Leaflet viewing-direction map (lazy)
+      viewMapLayers: null,
+      viewMapResult: null,
+      geoModule: null,
+      geoService: null,
+      geoRequestId: 0,
+      geoResult: null,
+      geoStatus: "idle",  // idle | waiting | ready | unavailable
+      geoController: null,
+      geoActivated: false,
+      geoModuleWait: null,
       leaflet: 0,         // 0 not loaded, 1 loading, 2 ready
       leafletWait: null,  // polling timer while Leaflet is loading
       terrainOffset: 0,   // minutes to shift (0..20)
@@ -1384,6 +1464,14 @@
         state.placeController.abort();
         state.placeController = null;
       }
+      if (state.geoController) {
+        state.geoController.abort();
+        state.geoController = null;
+      }
+      state.geoRequestId++;
+      state.geoResult = null;
+      state.geoStatus = "idle";
+      state.viewMapResult = null;
       state.placeRequestId++;
       stopCountdown();
       state.lat = null;
@@ -1411,6 +1499,7 @@
       el.sinceSection.hidden = true;
       el.terrainSection.hidden = true;
       el.mapSection.hidden = true;
+      resetWhere();
       el.locationDetail.hidden = true;
       el.tzWarning.hidden = true;
       el.changeLocationBtn.hidden = true;
@@ -1799,9 +1888,6 @@
     function timelinePhases() {
       var ev = state.event;
       var t = state.terrainOffset;
-      var dir = (state.bearing !== null)
-        ? " Look " + state.bearingCardinal + " (" + Math.round(state.bearing) + "°)."
-        : "";
       if (isSunrise()) {
         return [
           {
@@ -1818,12 +1904,12 @@
           {
             time: ev,
             label: "Sunsight",
-            desc: "The Sun reaches the apparent horizon (standard refraction)." + dir
+            desc: "The Sun reaches the apparent horizon (standard refraction). The compass direction is in “Where to look” above."
           },
           {
             time: addMinutes(ev, 15 + t),
             label: "Local Rise",
-            desc: "The sun clears your local tree line or hills."
+            desc: "A fixed-offset estimate from the terrain slider, not a measurement of buildings. Mapped buildings may delay the Sun further."
           },
           {
             time: addMinutes(ev, 25),
@@ -1842,12 +1928,12 @@
         {
           time: addMinutes(ev, -15 - t),
           label: "Local Dip",
-          desc: "The sun drops behind your local tree line or hills."
+          desc: "A fixed-offset estimate from the terrain slider, not a measurement of buildings. Mapped buildings may hide the Sun earlier."
         },
         {
           time: ev,
           label: "Sunclipse",
-          desc: "The Sun reaches the apparent horizon (standard refraction)." + dir
+          desc: "The Sun reaches the apparent horizon (standard refraction). The compass direction is in “Where to look” above."
         },
         {
           time: addMinutes(ev, 10),
@@ -2245,6 +2331,7 @@
         state.dataStatus = "error";
         setError("Could not load the SunCalc library, so solar times are " +
                  "unavailable. Check your connection and reload.");
+        resetWhere();
         return;
       }
 
@@ -2260,6 +2347,7 @@
         el.timelineSection.hidden = true;
         el.outlookSection.hidden = true;
         stopCountdown();
+        resetWhere();
         setError("No " + eventWord() + " occurs at this location right now " +
                  "(polar day or night), so a prediction cannot be made.");
         return;
@@ -2278,6 +2366,7 @@
       // latitude — only due E/W at the equinoxes).
       state.bearing = sunBearing(ev, lat, lon);
       state.bearingCardinal = bearingToCardinal(state.bearing);
+      renderWhereCompass();
 
       // The solar schedule and countdown are useful before (and without) weather.
       el.scoreSection.hidden = true;
@@ -2289,6 +2378,10 @@
       renderOutlook();
       startCountdown();
       setAlert("Loading atmospheric data for the next " + eventWord() + "…", false);
+
+      // Optional geography: starts independently, after first paint and after a
+      // user gesture. It never blocks the forecast above.
+      queueGeoLookup(epoch, ev);
 
       var urls = buildForecastUrls(lat, lon);
       var fetches = [fetchJson(urls.mainUrl, controller.signal)]
@@ -2840,6 +2933,456 @@
     }
 
     /* ============================================================
+       Optional landmark guidance
+       The compass sentence is rendered immediately from SunCalc. The
+       geographic module loads separately and never blocks weather, the
+       countdown or the score. See src/landmarks.js and
+       docs/reviews/landmark-reconciliation.md for the limits.
+    ============================================================ */
+    var GEO_MODULE_TIMEOUT_MS = 6000;
+    var geoActivationQueue = [];
+    var geoActivationBound = false;
+
+    function geoApi() {
+      return state.geoModule || window.SunclipseGeo || null;
+    }
+
+    function ensureGeoModule(cb) {
+      var ready = geoApi();
+      if (ready) { state.geoModule = ready; cb(ready); return; }
+      var settled = false;
+      var onReady = function () { finish(geoApi()); };
+      var timer = null;
+      function finish(mod) {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        window.removeEventListener("sunclipse:geo-ready", onReady);
+        state.geoModule = mod || null;
+        cb(mod || null);
+      }
+      window.addEventListener("sunclipse:geo-ready", onReady);
+      timer = setTimeout(function () { finish(geoApi()); }, GEO_MODULE_TIMEOUT_MS);
+    }
+
+    function whenUserActive(cb) {
+      if (state.geoActivated) { cb(); return; }
+      try {
+        if (navigator.userActivation && navigator.userActivation.hasBeenActive) {
+          state.geoActivated = true;
+          cb();
+          return;
+        }
+      } catch (e) {}
+      geoActivationQueue.push(cb);
+      if (geoActivationBound) return;
+      geoActivationBound = true;
+      var fire = function () {
+        if (state.geoActivated) return;
+        state.geoActivated = true;
+        document.removeEventListener("pointerdown", fire, true);
+        document.removeEventListener("keydown", fire, true);
+        var queue = geoActivationQueue.splice(0);
+        queue.forEach(function (fn) { fn(); });
+      };
+      document.addEventListener("pointerdown", fire, true);
+      document.addEventListener("keydown", fire, true);
+    }
+
+    function whenIdle(cb) {
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(function () { cb(); }, { timeout: 2000 });
+      } else {
+        setTimeout(cb, 250);
+      }
+    }
+
+    function whenVisible(cb) {
+      if (!document.hidden) { cb(); return; }
+      var handler = function () {
+        if (document.hidden) return;
+        document.removeEventListener("visibilitychange", handler);
+        cb();
+      };
+      document.addEventListener("visibilitychange", handler);
+    }
+
+    function safeStorage() {
+      try { return window.localStorage; } catch (e) { return null; }
+    }
+
+    function accuracySentence() {
+      var acc = state.locationAccuracy;
+      if (typeof acc === "number" && isFinite(acc) && acc > 0) {
+        if (acc > 250) {
+          return "Your location is approximate, so this is a broad direction rather than a precise sightline.";
+        }
+        return "Your location is accurate to about " + Math.round(acc) +
+          " m, so bearings to nearby buildings may be off by a few degrees.";
+      }
+      if (state.locationSource === "ip") {
+        return "Your location is approximate, so landmark guidance is a broad direction.";
+      }
+      if (state.locationSource === "search" || state.locationSource === "saved") {
+        return "This is a place-search point, not a precise viewpoint, so landmark guidance is a broad direction.";
+      }
+      return "";
+    }
+
+    function resetWhere() {
+      if (state.geoController) {
+        state.geoController.abort();
+        state.geoController = null;
+      }
+      state.geoRequestId++;
+      el.whereSection.hidden = true;
+      el.wherePrimary.textContent = "Look toward the Sun.";
+      el.whereAccuracy.textContent = "";
+      el.whereDetail.textContent = "";
+      el.whereObstruction.textContent = "";
+      el.whereTerrain.textContent = "";
+      el.whereData.textContent = "";
+      el.whereStatus.textContent = "";
+      el.viewMapText.innerHTML = "";
+      closeViewMap();
+      state.geoResult = null;
+      state.viewMapResult = null;
+    }
+
+    function renderWhereCompass() {
+      if (state.lat == null || state.bearing == null || !state.event) {
+        resetWhere();
+        return;
+      }
+      el.whereSection.hidden = false;
+      el.wherePrimary.textContent =
+        "Look " + state.bearingCardinal + " (" + Math.round(state.bearing) + "°).";
+      el.whereAccuracy.textContent = accuracySentence();
+      el.whereDetail.textContent = "";
+      el.whereObstruction.textContent = "";
+      el.whereTerrain.textContent = "";
+      el.whereData.textContent = "";
+      el.whereStatus.textContent = "";
+      state.geoResult = null;
+      state.viewMapResult = null;
+      renderViewMapText(null);
+      if (state.viewMap) updateViewMap();
+    }
+
+    function renderWhereUnavailable(reason) {
+      el.whereSection.hidden = false;
+      el.whereData.textContent = reason === "module"
+        ? "Landmark lookup is not available in this browser; the compass bearing above is the guidance."
+        : "Landmark guidance is unavailable right now; the compass bearing above is the reliable guidance.";
+      el.whereObstruction.textContent = "";
+      el.whereTerrain.textContent = "";
+      el.whereStatus.textContent = "Landmark guidance unavailable; using the compass bearing.";
+      state.viewMapResult = null;
+      renderViewMapText(null);
+      if (state.viewMap) updateViewMap();
+    }
+
+    function renderWhereResult(result) {
+      var g = (result && result.guidance) || {};
+      el.whereSection.hidden = false;
+      if (g.primary) el.wherePrimary.textContent = g.primary;
+      el.whereAccuracy.textContent = g.accuracy || accuracySentence();
+      el.whereDetail.textContent = g.detail || "";
+      el.whereObstruction.textContent = g.obstruction || "";
+      el.whereTerrain.textContent = g.terrain || "";
+      el.whereData.textContent = result && result.status === "unavailable"
+        ? "Landmark lookup is unavailable right now; the compass bearing above is the reliable guidance."
+        : (g.dataNote || "");
+      if (g.status) el.whereStatus.textContent = g.status;
+      state.viewMapResult = result.mapModel || null;
+      renderViewMapText(state.viewMapResult);
+      if (state.viewMap) updateViewMap();
+    }
+
+    function renderViewMapText(model) {
+      el.viewMapText.innerHTML = "";
+      var lines;
+      if (model && Array.isArray(model.lines) && model.lines.length) {
+        lines = model.lines;
+      } else if (state.bearing != null) {
+        lines = [
+          (isSunrise() ? "Sunsight" : "Sunclipse") + " bearing " +
+            Math.round(state.bearing) + "° " + state.bearingCardinal + ".",
+          "Landmark data is still loading or unavailable. The compass bearing is the guidance."
+        ];
+      } else {
+        lines = ["No viewing direction is available yet."];
+      }
+      lines.forEach(function (line) {
+        var li = document.createElement("li");
+        li.textContent = line;
+        el.viewMapText.appendChild(li);
+      });
+    }
+
+    function buildSolarForEvent(ev) {
+      var mod = geoApi();
+      if (!mod || typeof SunCalc === "undefined" || !(ev instanceof Date)) return null;
+      var phases = timelinePhases();
+      if (!phases.length) return null;
+      var start = phases[0].time.getTime() - 5 * 60000;
+      var end = phases[phases.length - 1].time.getTime() + 5 * 60000;
+      var samples = mod.sampleSolarWindow({
+        sunPosition: function (ms) {
+          return SunCalc.getPosition(new Date(ms), state.lat, state.lon);
+        },
+        startMs: start,
+        endMs: end,
+        eventMs: ev.getTime(),
+        stepMinutes: 5
+      });
+      if (!samples.length) return null;
+      return mod.summarizeSolar(samples, state.bearing);
+    }
+
+    function queueGeoLookup(epoch, ev) {
+      if (state.lat == null || state.lon == null || !ev) return;
+      if (state.geoController) {
+        state.geoController.abort();
+        state.geoController = null;
+      }
+      var requestId = ++state.geoRequestId;
+      state.geoStatus = "waiting";
+      var run = function () {
+        if (epoch !== state.locationEpoch || requestId !== state.geoRequestId) return;
+        if (document.hidden) {
+          whenVisible(function () {
+            if (epoch === state.locationEpoch && requestId === state.geoRequestId) run();
+          });
+          return;
+        }
+        ensureGeoModule(function (mod) {
+          if (epoch !== state.locationEpoch || requestId !== state.geoRequestId) return;
+          if (!mod) {
+            state.geoStatus = "unavailable";
+            renderWhereUnavailable("module");
+            return;
+          }
+          if (!state.geoService) {
+            state.geoService = mod.createLandmarkService({
+              fetchImpl: function (url, options) { return fetch(url, options); },
+              storage: safeStorage(),
+              now: function () { return Date.now(); }
+            });
+          }
+          var solar = buildSolarForEvent(ev);
+          if (!solar) {
+            state.geoStatus = "unavailable";
+            renderWhereUnavailable("error");
+            return;
+          }
+          var controller = new AbortController();
+          state.geoController = controller;
+          state.geoService.lookup({
+            lat: state.lat,
+            lon: state.lon,
+            bearing: state.bearing,
+            mode: state.mode,
+            solar: solar,
+            accuracyM: state.locationAccuracy,
+            source: state.locationSource,
+            signal: controller.signal
+          }).then(function (result) {
+            if (epoch !== state.locationEpoch || requestId !== state.geoRequestId ||
+                controller.signal.aborted) return;
+            state.geoStatus = result.status;
+            state.geoResult = result;
+            renderWhereResult(result);
+          }).catch(function (err) {
+            if (err && err.name === "AbortError") return;
+            if (epoch !== state.locationEpoch || requestId !== state.geoRequestId) return;
+            state.geoStatus = "unavailable";
+            renderWhereUnavailable("error");
+          }).finally(function () {
+            if (state.geoController === controller) state.geoController = null;
+          });
+        });
+      };
+      whenUserActive(function () { whenIdle(run); });
+    }
+
+    function closeViewMap() {
+      el.viewMap.hidden = true;
+      el.viewMapHeading.hidden = true;
+      el.viewMapText.hidden = true;
+      el.viewMapHelp.hidden = true;
+      el.viewMapToggle.setAttribute("aria-expanded", "false");
+      el.viewMapToggle.textContent = "Show viewing-direction map";
+    }
+
+    function onViewMapToggle() {
+      if (state.lat == null) {
+        setAlert("Find a location first, then open the map.", true);
+        return;
+      }
+      var opening = el.viewMap.hidden;
+      el.viewMap.hidden = !opening;
+      el.viewMapHeading.hidden = !opening;
+      el.viewMapText.hidden = !opening;
+      el.viewMapHelp.hidden = !opening;
+      el.viewMapToggle.setAttribute("aria-expanded", opening ? "true" : "false");
+      el.viewMapToggle.textContent = opening
+        ? "Hide viewing-direction map" : "Show viewing-direction map";
+      if (!opening) return;
+      renderViewMapText(state.viewMapResult);
+      ensureLeaflet(function () {
+        if (!state.viewMap) initViewMap();
+        else updateViewMap();
+        setTimeout(function () {
+          if (state.viewMap) state.viewMap.invalidateSize();
+        }, 0);
+      });
+    }
+
+    function prefersReducedMotion() {
+      try {
+        return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      } catch (e) { return false; }
+    }
+
+    function initViewMap() {
+      if (typeof L === "undefined") return;
+      var reduced = prefersReducedMotion();
+      var map = L.map("view-map", {
+        scrollWheelZoom: false,
+        minZoom: 11,
+        maxZoom: 18,
+        zoomAnimation: !reduced,
+        fadeAnimation: !reduced,
+        markerZoomAnimation: !reduced
+      }).setView([state.lat, state.lon], 14);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap contributors"
+      }).addTo(map);
+      state.viewMap = map;
+      state.viewMapLayers = L.layerGroup().addTo(map);
+      updateViewMap();
+    }
+
+    function viewMapSweepLatLngs(model) {
+      if (state.lat == null) return [];
+      var points = [[state.lat, state.lon]];
+      if (!model || !model.solar) return points;
+      var width = Math.max(2, model.solar.widthDeg || 0);
+      var start = model.solar.startBearing;
+      var steps = Math.max(1, Math.ceil(width / 2));
+      for (var i = 0; i <= steps; i++) {
+        var bearing = start + (width * i) / steps;
+        var point = offsetPoint(state.lat, state.lon, bearing, 1.5);
+        points.push([point.lat, point.lon]);
+      }
+      return points;
+    }
+
+    function updateViewMap() {
+      var map = state.viewMap;
+      if (!map || state.lat == null || typeof L === "undefined") return;
+      if (!state.viewMapLayers) state.viewMapLayers = L.layerGroup().addTo(map);
+      state.viewMapLayers.clearLayers();
+
+      var model = state.viewMapResult;
+      var sweep = viewMapSweepLatLngs(model);
+      if (sweep.length > 1) {
+        L.polygon(sweep, {
+          color: "#F59E0B", weight: 1, opacity: 0.8,
+          fillColor: "#F59E0B", fillOpacity: 0.08
+        }).addTo(state.viewMapLayers);
+      }
+
+      var accuracy = state.geoResult && state.geoResult.effectiveAccuracy
+        ? state.geoResult.effectiveAccuracy : state.locationAccuracy;
+      if (typeof accuracy === "number" && isFinite(accuracy) && accuracy > 0) {
+        L.circle([state.lat, state.lon], {
+          radius: accuracy,
+          color: "#38BDF8", weight: 1, opacity: 0.7,
+          fillColor: "#38BDF8", fillOpacity: 0.08
+        }).addTo(state.viewMapLayers).bindPopup(
+          "Location uncertainty: about " + Math.round(accuracy) + " m. This is an estimate, not a probability."
+        );
+      }
+
+      L.circleMarker([state.lat, state.lon], {
+        radius: 7, color: "#38BDF8", weight: 2,
+        fillColor: "#38BDF8", fillOpacity: 0.9
+      }).addTo(state.viewMapLayers).bindPopup("Selected viewing point");
+
+      var eventBearing = model && model.solar
+        ? model.solar.eventBearing : state.bearing;
+      if (eventBearing !== null && eventBearing !== undefined) {
+        var end = offsetPoint(state.lat, state.lon, eventBearing, 1.5);
+        L.polyline([[state.lat, state.lon], [end.lat, end.lon]], {
+          color: "#F59E0B", weight: 3, opacity: 0.9
+        }).addTo(state.viewMapLayers).bindPopup(
+          (isSunrise() ? "Sunsight" : "Sunclipse") + " direction: " +
+          Math.round(eventBearing) + "° " + bearingToCardinal(eventBearing)
+        );
+      }
+
+      var bounds = L.latLngBounds([[state.lat, state.lon]]);
+      (model && model.landmarks ? model.landmarks : []).forEach(function (landmark) {
+        if (landmark.lat == null || landmark.lon == null) return;
+        var marker = L.circleMarker([landmark.lat, landmark.lon], {
+          radius: 6, color: "#FDE68A", weight: 2,
+          fillColor: "#F59E0B", fillOpacity: 0.85
+        }).addTo(state.viewMapLayers);
+        marker.bindPopup(
+          escapeHtml(landmark.name) + " — " + Math.round(landmark.bearing) + "°, about " +
+          formatDistance(landmark.distanceM) + " away"
+        );
+        // Names are in the visible text list above; a permanent tooltip for
+        // every marker overlaps when towers are close together.
+        marker.bindTooltip(escapeHtml(landmark.name), { direction: "top", offset: [0, -6] });
+        bounds.extend([landmark.lat, landmark.lon]);
+      });
+
+      var footprintCount = 0;
+      (model && model.footprints ? model.footprints : []).forEach(function (footprint) {
+        if (footprintCount >= 40) return;
+        (footprint.rings || []).forEach(function (ring) {
+          if (!Array.isArray(ring) || ring.length < 3) return;
+          var latlngs = ring.map(function (point) { return [point.lat, point.lon]; });
+          L.polygon(latlngs, {
+            color: footprint.likely ? "#F97316" : "#94A3B8",
+            weight: 1,
+            fillColor: footprint.likely ? "#F97316" : "#94A3B8",
+            fillOpacity: 0.22
+          }).addTo(state.viewMapLayers).bindPopup(
+            escapeHtml(footprint.name || "Unnamed mapped footprint") +
+            (footprint.likely ? " — may obstruct the Sun" : " — height unknown or low")
+          );
+        });
+        footprintCount += 1;
+      });
+
+      sweep.forEach(function (point) { bounds.extend(point); });
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [20, 20], maxZoom: 16, animate: false });
+      }
+    }
+
+    function formatDistance(metres) {
+      if (!isFinite(metres) || metres < 0) return "an unknown distance";
+      if (metres < 1000) return Math.max(10, Math.round(metres / 10) * 10) + " m";
+      return (metres / 1000).toFixed(1) + " km";
+    }
+
+    // OSM names are untrusted input. Leaflet treats a string popup/tooltip as
+    // HTML, so escape it before it reaches the map.
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, function (character) {
+        return {
+          "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+        }[character];
+      });
+    }
+
+    /* ============================================================
        Satellite cloud map (Leaflet, lazy-loaded on first open)
     ============================================================ */
     var LEAFLET_CSS = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css";
@@ -2891,8 +3434,9 @@
         el.map.hidden = true;
         el.mapToggle.setAttribute("aria-expanded", "false");
         el.mapToggleText.textContent = "Show satellite cloud map";
-        setError("Couldn’t load the map library. The cloud figures above still " +
-                 "have everything the score uses.");
+        closeViewMap();
+        setError("Couldn’t load the map library. The compass bearing, text " +
+                 "guidance and cloud figures still work.");
       };
       document.head.appendChild(s);
     }
@@ -3052,6 +3596,7 @@
     el.locForm.addEventListener("submit", onSearchSubmit);
     el.saveBtn.addEventListener("click", onSavePlace);
     el.mapToggle.addEventListener("click", onMapToggle);
+    el.viewMapToggle.addEventListener("click", onViewMapToggle);
     el.terrainSlider.addEventListener("input", onTerrainChange);
     el.retryBtn.addEventListener("click", function () {
       if (state.lat != null && state.lon != null) runPrediction(state.lat, state.lon);
@@ -3094,6 +3639,13 @@
     renderSaved();     // show any places saved in this browser
     initLocation();
   })();
+  </script>
+  <!-- Optional geographic module. Browsers without module support simply never
+       fire the event, so the compass-only page keeps working. -->
+  <script type="module">
+    import * as geo from "./src/landmarks.js";
+    window.SunclipseGeo = geo;
+    window.dispatchEvent(new Event("sunclipse:geo-ready"));
   </script>
 </body>
 </html>

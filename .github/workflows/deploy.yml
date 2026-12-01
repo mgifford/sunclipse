@@ -39,6 +39,9 @@ jobs:
       - name: Validate HTML
         run: npm run validate:html
 
+      - name: Run geographic unit tests
+        run: npm run test:unit
+
       - name: Check Chrome availability
         run: google-chrome --version
 
@@ -101,4 +104,6 @@ jobs:
           curl -fsS "$PAGE_URL" -o /tmp/sunclipse.html
           grep -q 'Sunclipse' /tmp/sunclipse.html
           grep -q 'vendor/suncalc.js' /tmp/sunclipse.html
-          echo "Deployed page smoke test passed: $PAGE_URL"
+          curl -fsS "${PAGE_URL%/}/src/landmarks.js" -o /tmp/landmarks.js
+          grep -q 'createLandmarkService' /tmp/landmarks.js
+          echo "Deployed page and optional landmark module smoke test passed: $PAGE_URL"

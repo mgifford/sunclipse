@@ -23,6 +23,9 @@ jobs:
       - name: Validate HTML
         run: npm run validate:html
 
+      - name: Run geographic unit tests
+        run: npm run test:unit
+
       - name: Check Chrome availability
         run: google-chrome --version
 

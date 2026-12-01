@@ -3,6 +3,28 @@ import AxeBuilder from "@axe-core/playwright";
 
 const BANGKOK = { latitude: 13.7563, longitude: 100.5018 };
 
+// Every browser test gets deterministic geography. A test that needs a
+// different response registers its own route after this one (Playwright
+// resolves the newest matching route first).
+test.beforeEach(async ({ page }) => {
+  await page.route("**/overpass-api.de/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify({ elements: [] })
+    })
+  );
+  await page.route("**/v1/elevation**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify({ elevation: new Array(51).fill(5) })
+    })
+  );
+});
+
 function hoursFrom(baseMs, back = 24, forward = 96) {
   const start = Math.floor(baseMs / 3_600_000) * 3_600 - back * 3_600;
   const out = [];
@@ -154,6 +176,135 @@ async function load(page, { chooseIp = true } = {}) {
   await page.goto("/");
   if (chooseIp) await page.locator("#ip-btn").click();
   await expect(page.locator("#timeline-section")).toBeVisible();
+}
+
+// --- Deterministic geography fixtures for the browser tests -------------
+const GEO_SUNRISE_TIME = new Date("2026-11-30T23:10:00Z"); // 06:10 Bangkok
+const GEO_SUNRISE_BEARING = 112;
+// The module rounds an IP location to three decimals before querying.
+const GEO_ORIGIN = { latitude: 13.756, longitude: 100.502 };
+
+function destPoint(lat, lon, bearingDeg, distanceM) {
+  const angular = distanceM / 6_371_000;
+  const bearing = (bearingDeg * Math.PI) / 180;
+  const p1 = (lat * Math.PI) / 180;
+  const l1 = (lon * Math.PI) / 180;
+  const sinP2 = Math.sin(p1) * Math.cos(angular) +
+    Math.cos(p1) * Math.sin(angular) * Math.cos(bearing);
+  const p2 = Math.asin(Math.max(-1, Math.min(1, sinP2)));
+  const l2 = l1 + Math.atan2(
+    Math.sin(bearing) * Math.sin(angular) * Math.cos(p1),
+    Math.cos(angular) - Math.sin(p1) * Math.sin(p2)
+  );
+  return { lat: (p2 * 180) / Math.PI, lon: ((l2 * 180) / Math.PI + 540) % 360 - 180 };
+}
+
+function geoRect(bearing, distance, lengthM = 90, depthM = 50) {
+  const centre = destPoint(GEO_ORIGIN.latitude, GEO_ORIGIN.longitude, bearing, distance);
+  const b = (bearing * Math.PI) / 180;
+  const along = { x: Math.sin(b), y: Math.cos(b) };
+  const perp = { x: Math.cos(b), y: -Math.sin(b) };
+  const corners = [
+    [-depthM / 2, -lengthM / 2],
+    [-depthM / 2, lengthM / 2],
+    [depthM / 2, lengthM / 2],
+    [depthM / 2, -lengthM / 2]
+  ].map(([da, dp]) => {
+    const east = along.x * da + perp.x * dp;
+    const north = along.y * da + perp.y * dp;
+    return {
+      lat: centre.lat + north / 110540,
+      lon: centre.lon + east / (111320 * Math.cos((GEO_ORIGIN.latitude * Math.PI) / 180))
+    };
+  });
+  corners.push({ ...corners[0] });
+  return corners;
+}
+
+function geoBuilding({ id, name, bearing, distance, height = null, levels = null }) {
+  const tags = { building: "yes" };
+  if (name) tags.name = name;
+  if (height !== null) tags.height = String(height);
+  if (levels !== null) tags["building:levels"] = String(levels);
+  return { type: "way", id, tags, geometry: geoRect(bearing, distance) };
+}
+
+function geoPayload(buildings) {
+  return { elements: buildings };
+}
+
+async function mockGeo(page, buildings, { delayMs = 0, status = 200 } = {}) {
+  await page.route("**/overpass-api.de/**", async (route) => {
+    if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return route.fulfill({
+      status,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: status === 200 ? JSON.stringify(geoPayload(buildings)) : "{}"
+    });
+  });
+}
+
+async function fastGeo(page) {
+  // The real requestIdleCallback can wait two seconds under Playwright's fake
+  // clock. Fall back to the module's setTimeout path so tests stay quick.
+  await page.addInitScript(() => { window.requestIdleCallback = undefined; });
+}
+
+async function mockLeaflet(page) {
+  await page.addInitScript(() => {
+    const append = Node.prototype.appendChild;
+    Node.prototype.appendChild = function (node) {
+      if (node && node.tagName === "SCRIPT" && node.src && node.src.indexOf("leaflet") !== -1) {
+        node.removeAttribute("integrity");
+      }
+      if (node && node.tagName === "LINK" && node.href && node.href.indexOf("leaflet") !== -1) {
+        node.removeAttribute("integrity");
+      }
+      return append.call(this, node);
+    };
+  });
+  await page.route("**/leaflet.min.css", (route) =>
+    route.fulfill({ status: 200, contentType: "text/css", body: ".leaflet-container{height:100%}" })
+  );
+  await page.route("**/leaflet.min.js", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/javascript",
+      body: `window.L = (function () {
+        function layer() {
+          return {
+            addTo: function () { return this; },
+            bindPopup: function () { return this; },
+            bindTooltip: function () { return this; },
+            clearLayers: function () {}
+          };
+        }
+        function map() {
+          return {
+            setView: function () { return this; },
+            addLayer: function () { return this; },
+            fitBounds: function () { return this; },
+            invalidateSize: function () {},
+            getZoom: function () { return 14; },
+            removeLayer: function () {}
+          };
+        }
+        return {
+          map: map,
+          tileLayer: layer,
+          layerGroup: layer,
+          circle: layer,
+          circleMarker: layer,
+          polygon: layer,
+          polyline: layer,
+          latLngBounds: function () {
+            return { extend: function () { return this; }, isValid: function () { return true; } };
+          }
+        };
+      })();`
+    })
+  );
 }
 
 test("does not request IP or geolocation until the user chooses a location", async ({ page }) => {
@@ -568,4 +719,216 @@ test("an expired viewing window rolls over to the next opportunity", async ({ pa
   await page.clock.fastForward(50 * 60 * 1000); // past the 06:51 cutoff
   await expect(page.locator('input[name="mode"][value="sunset"]')).toBeChecked();
   await expect(page.locator("#timeline-note")).toContainText("Next sunclipse");
+});
+
+test("does not request geography before the user chooses a location", async ({ page }) => {
+  let geographyRequests = 0;
+  page.on("request", (request) => {
+    const url = request.url();
+    if (url.includes("overpass-api.de") || url.includes("/v1/elevation")) {
+      geographyRequests++;
+    }
+  });
+  await page.goto("/");
+  await page.waitForTimeout(600);
+  expect(geographyRequests).toBe(0);
+});
+
+test("adds a named landmark without delaying the forecast", async ({ page }) => {
+  await page.clock.install({ time: GEO_SUNRISE_TIME });
+  await fastGeo(page);
+  await mockIp(page);
+  await mockWeather(page);
+  await mockGeo(page, [
+    geoBuilding({ id: 1, name: "Sentry Tower", bearing: 112, distance: 500, height: 60 })
+  ], { delayMs: 1500 });
+
+  await page.goto("/");
+  await page.locator("#ip-btn").click();
+  await expect(page.locator("#timeline-section")).toBeVisible();
+  await expect(page.locator("#score-section")).toBeVisible();
+  await page.clock.runFor(400);
+
+  // The compass and the atmospheric forecast are already usable while the
+  // optional geographic request is still in flight.
+  await expect(page.locator("#where-primary")).toHaveText(/Look ESE/);
+  await expect(page.locator("#score-section")).toContainText(/colour potential/);
+
+  await expect(page.locator("#where-primary")).toContainText("Sentry Tower", { timeout: 10_000 });
+  await expect(page.locator("#where-obstruction")).toContainText("may hide the Sun");
+  await expect(page.locator("#where-data")).toContainText("OpenStreetMap");
+});
+
+test("a failed landmark lookup falls back to the compass without an error", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.clock.install({ time: GEO_SUNRISE_TIME });
+  await fastGeo(page);
+  await mockIp(page);
+  await mockWeather(page);
+  await mockGeo(page, [], { status: 504 });
+
+  await load(page);
+  await page.clock.runFor(400);
+  await expect(page.locator("#where-primary")).toContainText("Look ESE");
+  await expect(page.locator("#where-status")).toContainText("unavailable");
+  await expect(page.locator("#where-data")).toContainText("unavailable");
+  await expect(page.locator("#timeline-section")).toBeVisible();
+  await expect(page.locator("#score-section")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("countdown ticks do not request geography again", async ({ page }) => {
+  let geographyRequests = 0;
+  await page.clock.install({ time: GEO_SUNRISE_TIME });
+  await fastGeo(page);
+  await mockIp(page);
+  await mockWeather(page);
+  await page.route("**/overpass-api.de/**", (route) => {
+    geographyRequests++;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify(geoPayload([
+        geoBuilding({ id: 1, name: "Sentry Tower", bearing: 112, distance: 500, height: 60 })
+      ]))
+    });
+  });
+
+  await load(page);
+  await expect(page.locator("#where-primary")).toContainText("Sentry Tower", { timeout: 10_000 });
+  const afterFirst = geographyRequests;
+  await page.clock.runFor(5 * 60 * 1000);
+  expect(geographyRequests).toBe(afterFirst);
+});
+
+test("a reload reuses cached building geometry", async ({ page }) => {
+  let geographyRequests = 0;
+  await page.clock.install({ time: GEO_SUNRISE_TIME });
+  await fastGeo(page);
+  await mockIp(page);
+  await mockWeather(page);
+  await page.route("**/overpass-api.de/**", (route) => {
+    geographyRequests++;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify(geoPayload([
+        geoBuilding({ id: 1, name: "Sentry Tower", bearing: 112, distance: 500, height: 60 })
+      ]))
+    });
+  });
+
+  await load(page);
+  await expect(page.locator("#where-primary")).toContainText("Sentry Tower", { timeout: 10_000 });
+  expect(geographyRequests).toBe(1);
+
+  await page.reload();
+  await page.locator("#ip-btn").click();
+  await expect(page.locator("#where-primary")).toContainText("Sentry Tower", { timeout: 10_000 });
+  expect(geographyRequests).toBe(1);
+});
+
+test("a coarse IP location gives a broad direction, not a side claim", async ({ page }) => {
+  await page.clock.install({ time: GEO_SUNRISE_TIME });
+  await fastGeo(page);
+  await mockIp(page);
+  await mockWeather(page);
+  await mockGeo(page, [
+    geoBuilding({ id: 1, name: "Far Tower", bearing: 120, distance: 400, height: 60 })
+  ]);
+
+  await load(page);
+  await expect(page.locator("#where-primary")).toContainText("Far Tower", { timeout: 10_000 });
+  await expect(page.locator("#where-primary")).toContainText("in the direction of");
+  await expect(page.locator("#where-accuracy")).toContainText("broad direction");
+});
+
+test("the viewing-direction map is opt-in and has a text alternative", async ({ page }) => {
+  await page.clock.install({ time: GEO_SUNRISE_TIME });
+  await fastGeo(page);
+  await mockIp(page);
+  await mockWeather(page);
+  await mockGeo(page, [
+    geoBuilding({ id: 1, name: "Sentry Tower", bearing: 112, distance: 500, height: 60 }),
+    geoBuilding({ id: 2, name: "Left Tower", bearing: 104, distance: 420, height: 20 }),
+    geoBuilding({ id: 3, name: "Right Tower", bearing: 120, distance: 460, height: 20 })
+  ]);
+  await mockLeaflet(page);
+
+  await load(page);
+  await expect(page.locator("#where-primary")).toContainText("Sentry Tower", { timeout: 10_000 });
+
+  await expect(page.locator("#view-map")).toBeHidden();
+  await expect(page.locator("#view-map-toggle")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#view-map-text")).toBeHidden();
+  await expect(page.locator("#view-map-text li")).not.toHaveCount(0);
+
+  await page.locator("#view-map-toggle").click();
+  await expect(page.locator("#view-map")).toBeVisible();
+  await expect(page.locator("#view-map-text")).toBeVisible();
+  await expect(page.locator("#view-map-heading")).toBeVisible();
+  await expect(page.locator("#view-map-help")).toContainText("OpenStreetMap");
+  await expect(page.locator("#view-map-toggle")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("#view-map-text")).toContainText("Sentry Tower");
+
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+});
+
+test("OSM names are treated as text, not HTML", async ({ page }) => {
+  await page.clock.install({ time: GEO_SUNRISE_TIME });
+  await fastGeo(page);
+  await mockIp(page);
+  await mockWeather(page);
+  await mockGeo(page, [
+    geoBuilding({
+      id: 1,
+      name: '<img src=x onerror="window.__osmXss = true">',
+      bearing: 112,
+      distance: 500,
+      height: 60
+    })
+  ]);
+
+  await load(page);
+  await expect(page.locator("#where-primary")).toContainText("img src=x", { timeout: 10_000 });
+  expect(await page.locator("#where-primary img").count()).toBe(0);
+  expect(await page.evaluate(() => window.__osmXss)).toBeUndefined();
+});
+
+test("landmark geography does not change the atmospheric score", async ({ page }) => {
+  await page.clock.install({ time: GEO_SUNRISE_TIME });
+  await fastGeo(page);
+  await mockIp(page);
+  await mockWeather(page);
+  await mockGeo(page, [
+    geoBuilding({ id: 1, name: "Sentry Tower", bearing: 112, distance: 500, height: 60 })
+  ]);
+
+  await load(page);
+  await expect(page.locator("#where-primary")).toContainText("Sentry Tower", { timeout: 10_000 });
+  const withGeometry = await page.locator("#radial-number").textContent();
+
+  await page.route("**/overpass-api.de/**", (route) =>
+    route.fulfill({
+      status: 504,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: "{}"
+    })
+  );
+  // Clear the geography cache so the second load exercises the failure path
+  // rather than reusing the first load's geometry.
+  await page.evaluate(() => window.localStorage.clear());
+  await page.reload();
+  await page.locator("#ip-btn").click();
+  await expect(page.locator("#where-status")).toContainText("unavailable", { timeout: 10_000 });
+  await expect(page.locator("#score-section")).toBeVisible();
+  const withoutGeometry = await page.locator("#radial-number").textContent();
+
+  expect(withoutGeometry).toBe(withGeometry);
+  await expect(page.locator("#where-primary")).toContainText("Look ESE");
 });
