@@ -1130,7 +1130,6 @@
       currentLabel: null, // human label for the current location, if known
       corridor: null,     // [{dist, low}] samples toward the sun
       lastScore: null,    // most recent v2 score
-      lastScoreV1: null,  // retained v1 score for comparison
       elevation: null,    // ground elevation (m) from the forecast
       tz: null,           // IANA timezone of the location (for display)
       tzOffsetSec: 0,     // location's UTC offset (s) for hour matching
@@ -1487,7 +1486,6 @@
       state.corridor = null;
       state.elevation = null;
       state.lastScore = null;
-      state.lastScoreV1 = null;
       state.dataStatus = "idle";
       state.advancing = false;
       state.lastAnnouncedPhase = null;
@@ -2256,7 +2254,25 @@
       { dist: 150, weight: 0.50 }
     ];
 
+    // The observer point and the corridor points all need the same hourly
+    // fields for the same hour, so one batched request (comma-separated
+    // latitude/longitude) replaces four separate round trips to the same
+    // host. Open-Meteo returns an array of per-point results, in request
+    // order, when more than one coordinate pair is given.
     function buildForecastUrls(lat, lon) {
+      // Corridor points along the sun's TRUE bearing at the event (not just due
+      // west/east). Falls back to due west/east until the bearing is known.
+      var bearing = (state.bearing !== null)
+        ? state.bearing
+        : (isSunrise() ? 90 : 270);
+      var corridor = CORRIDOR.map(function (pt) {
+        var p = offsetPoint(lat, lon, bearing, pt.dist);
+        return { dist: pt.dist, weight: pt.weight, lat: p.lat, lon: p.lon };
+      });
+
+      var lats = [lat].concat(corridor.map(function (c) { return c.lat; }));
+      var lons = [lon].concat(corridor.map(function (c) { return c.lon; }));
+
       // forecast_days=2 so the "next" event can fall on tomorrow (e.g. an
       // evening visit asking about tomorrow's sunrise).
       // timezone=auto so the response carries the LOCATION's timezone + offset;
@@ -2265,24 +2281,9 @@
                    "cloud_cover_high,relative_humidity_2m,visibility," +
                    "precipitation,weather_code" +
                    "&forecast_days=2&timezone=auto&timeformat=unixtime";
-      var mainUrl = "https://api.open-meteo.com/v1/forecast?latitude=" +
-                    lat + "&longitude=" + lon + "&" + params;
+      var forecastUrl = "https://api.open-meteo.com/v1/forecast?latitude=" +
+                    lats.join(",") + "&longitude=" + lons.join(",") + "&" + params;
 
-      // Corridor points along the sun's TRUE bearing at the event (not just due
-      // west/east). Falls back to due west/east until the bearing is known.
-      var bearing = (state.bearing !== null)
-        ? state.bearing
-        : (isSunrise() ? 90 : 270);
-      var corridor = CORRIDOR.map(function (pt) {
-        var p = offsetPoint(lat, lon, bearing, pt.dist);
-        return {
-          dist: pt.dist,
-          weight: pt.weight,
-          url: "https://api.open-meteo.com/v1/forecast?latitude=" + p.lat +
-               "&longitude=" + p.lon + "&hourly=cloud_cover_low&forecast_days=2" +
-               "&timeformat=unixtime"
-        };
-      });
       // Air quality (separate Open-Meteo host) for aerosol optical depth —
       // the smoke/haze signal. Sampled at the observer's location.
       var aqUrl = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" +
@@ -2290,7 +2291,7 @@
                   "&hourly=aerosol_optical_depth&forecast_days=2" +
                   "&timeformat=unixtime";
 
-      return { mainUrl: mainUrl, corridor: corridor, aqUrl: aqUrl };
+      return { forecastUrl: forecastUrl, corridor: corridor, aqUrl: aqUrl };
     }
 
     function fetchJson(url, signal) {
@@ -2358,7 +2359,6 @@
       state.tz = null;
       state.elevation = null;
       state.corridor = null;
-      state.lastScoreV1 = null;
       state.dataStatus = "loading";
       state.lastAnnouncedPhase = null;
 
@@ -2384,17 +2384,22 @@
       queueGeoLookup(epoch, ev);
 
       var urls = buildForecastUrls(lat, lon);
-      var fetches = [fetchJson(urls.mainUrl, controller.signal)]
-        .concat(urls.corridor.map(function (c) {
-          return fetchJsonSafe(c.url, controller.signal);
-        }))
-        .concat([fetchJsonSafe(urls.aqUrl, controller.signal)]);
+      var fetches = [
+        fetchJson(urls.forecastUrl, controller.signal),
+        fetchJsonSafe(urls.aqUrl, controller.signal)
+      ];
       Promise.all(fetches)
         .then(function (results) {
           if (stale()) return;
-          var main = results[0];
-          var aq = results[results.length - 1];
-          if (!main.hourly || !main.hourly.time) {
+          var points = results[0];
+          var aq = results[1];
+          // Four coordinates were requested, so Open-Meteo returns an array of
+          // four per-point results in the same order; the observer point is
+          // first. A single-point response (defensive only; this request
+          // always asks for four) would come back as one plain object.
+          if (!Array.isArray(points)) points = [points];
+          var main = points[0];
+          if (!main || !main.hourly || !main.hourly.time) {
             throw new Error("Unexpected weather response.");
           }
 
@@ -2409,7 +2414,7 @@
           // Blend the corridor's low-cloud samples (weighted, skipping gaps).
           var samples = [], acc = 0, wSum = 0;
           urls.corridor.forEach(function (c, i) {
-            var resp = results[i + 1];
+            var resp = points[i + 1];
             var low = null;
             if (resp && resp.hourly && resp.hourly.time) {
               low = num(resp.hourly.cloud_cover_low,
@@ -2443,7 +2448,6 @@
           if (stale()) return;
           var assessment = assessSky(m);
           var score = assessment ? assessment.score : null;
-          state.lastScoreV1 = assessment ? assessment.v1 : null;
           el.terrainSection.hidden = false;
           el.mapSection.hidden = false;
 

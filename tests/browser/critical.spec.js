@@ -97,6 +97,15 @@ async function mockIp(page, coords = BANGKOK) {
   );
 }
 
+// The app now requests the observer point and the three corridor points in
+// one batched call (comma-separated latitude/longitude), so Open-Meteo's
+// real response — and this mock — is an array of four per-point results in
+// that order. All four get the same fixture unless the caller varies it.
+function forecastBatch(forecast) {
+  var point = forecast || forecastFixture();
+  return [point, point, point, point];
+}
+
 async function mockWeather(page, { forecast, aq } = {}) {
   await page.route("**/v1/air-quality**", (route) =>
     route.fulfill({
@@ -111,7 +120,7 @@ async function mockWeather(page, { forecast, aq } = {}) {
       status: 200,
       contentType: "application/json",
       headers: { "access-control-allow-origin": "*" },
-      body: JSON.stringify(forecast || forecastFixture())
+      body: JSON.stringify(forecastBatch(forecast))
     })
   );
 }
@@ -536,7 +545,7 @@ test("a failed forecast clears the previous location result", async ({ page }) =
           status: 200,
           contentType: "application/json",
           headers: { "access-control-allow-origin": "*" },
-          body: JSON.stringify(forecastFixture())
+          body: JSON.stringify(forecastBatch())
         })
   );
   await mockSearch(page, [
@@ -581,7 +590,8 @@ test("a delayed response for place A cannot overwrite place B", async ({ page })
   );
   await page.route("**/v1/forecast**", async (route) => {
     const url = new URL(route.request().url());
-    const lat = Number(url.searchParams.get("latitude"));
+    // The observer point is the first of the four comma-joined coordinates.
+    const lat = Number(url.searchParams.get("latitude").split(",")[0]);
     const isA = lat < 30;
     if (isA) await new Promise((resolve) => setTimeout(resolve, 1500));
     const values = isA
@@ -591,7 +601,7 @@ test("a delayed response for place A cannot overwrite place B", async ({ page })
       status: 200,
       contentType: "application/json",
       headers: { "access-control-allow-origin": "*" },
-      body: JSON.stringify(forecastFixture(values))
+      body: JSON.stringify(forecastBatch(forecastFixture(values)))
     });
   });
 
