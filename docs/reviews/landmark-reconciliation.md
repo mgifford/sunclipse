@@ -338,4 +338,5 @@ or timeline offset was changed.
 - [x] Implementation and tests complete.
 - [x] Methodology, limitations, review findings, test results and performance
       implications published (`docs/landmarks.md`, `docs/releases/phase-4.md`,
-      `docs/reviews/bangkok-validation.md`, README).
+      `docs/reviews/bangkok-validation.md`, `docs/reviews/landmark-process.md`,
+      README).

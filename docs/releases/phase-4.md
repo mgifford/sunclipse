@@ -90,6 +90,7 @@ atmospheric score is unchanged.
   disagreements.
 - `docs/reviews/bangkok-validation.md` — real OSM geometry check at a public
   reference point.
+- `docs/reviews/landmark-process.md` — process review and close-out record.
 
 ## Verification
 

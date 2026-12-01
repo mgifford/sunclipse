@@ -209,7 +209,9 @@ and is not a guaranteed service. See
 [`docs/landmarks.md`](docs/landmarks.md) for the full methodology, limitations
 and performance measurements, and
 [`docs/reviews/bangkok-validation.md`](docs/reviews/bangkok-validation.md) for a
-real OSM check at a public Lumphini reference point.
+real OSM check at a public Lumphini reference point. The
+[process record](docs/reviews/landmark-process.md) covers the review gate,
+verification and close-out.
 
 Landmark guidance is **mapped-data guidance**, not a visibility guarantee. Trees,
 walls, temporary structures and unmapped buildings are absent; OSM heights are
